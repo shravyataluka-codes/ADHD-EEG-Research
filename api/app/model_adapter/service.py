@@ -81,9 +81,12 @@ class AnalysisService:
         predicted = ("ADHD" if adhd >= ADHD_THRESHOLD else "Control") if adhd is not None else None
         exp_available = bool(explanations) and not explanation_failed
         exp = ExplanationResponse(status="available" if exp_available else "unavailable", method="joint_integrated_gradients" if explanations else None,
+                                  target="ADHD-vs-Control logit margin (ADHD logit minus Control logit)" if explanations else None,
                                   integration_steps=INTEGRATION_STEPS if explanations else None, trials=explanations,
                                   failure_reason=None if exp_available else ("Not requested." if not include_explanation else "Explanation generation failed for one or more trials."))
+        checkpoint_path = getattr(getattr(self.app.state, "settings", None), "checkpoint_path", None)
         model_metadata = {"artifact_type": ARTIFACT_TYPE,
+                          "checkpoint_filename": getattr(checkpoint_path, "name", None),
                           "training_example_count": 553,
                           "optimizer_epoch_count": 2,
                           "class_mapping": dict(getattr(predictor, "class_mapping", {"Control": 0, "ADHD": 1}))}
@@ -91,7 +94,11 @@ class AnalysisService:
             status=("ok" if any(item["status"] == "ok" for item in outputs) else "no_valid_epochs"),
             predicted_class=predicted, adhd_probability=adhd,
             control_probability=control, threshold=ADHD_THRESHOLD, model_metadata=model_metadata,
-            processing_metadata={"sampling_rate_hz": recording.sampling_rate_hz, "trial_count": len(trials), "provenance": recording.provenance},
+            processing_metadata={"sampling_rate_hz": recording.sampling_rate_hz, "trial_count": len(trials),
+                                 "epoch_count": sum(item["summary"].get("valid_epoch_count", 0) for item in outputs),
+                                 "epoch_samples": 1024, "edge_trim_samples_per_side": 256,
+                                 "aggregation": "For a single continuous trial, the recording-level model scores are arithmetic means of epoch softmax outputs; the recording-level class applies the 0.5 ADHD threshold to the mean ADHD score. Epoch labels are also thresholded individually and counted for the descriptive majority-vote summary. Ties have no majority class.",
+                                 "provenance": recording.provenance},
             created_at=datetime.now(timezone.utc), scientific_limitations=LIMITATIONS, explanation=exp, trials=outputs)
         async with self.app.state.analyses_lock:
             self.app.state.analyses[response.analysis_id] = response

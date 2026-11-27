@@ -37,7 +37,7 @@ export interface PersistentAnalysis {
   model_metadata: Record<string, unknown>;
   processing_metadata: Record<string, unknown>;
   scientific_limitations: string[];
-  explanation: { status: "available" | "unavailable"; method?: string | null; integration_steps?: number | null; trials?: Record<string, unknown>[]; failure_reason?: string | null };
+  explanation: { status: "available" | "unavailable"; method?: string | null; target?: string | null; integration_steps?: number | null; trials?: Record<string, unknown>[]; failure_reason?: string | null };
   trials: Record<string, unknown>[];
 }
 

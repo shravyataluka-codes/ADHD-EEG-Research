@@ -23,6 +23,7 @@ class CompatibilityResponse(AdapterModel):
 class ExplanationResponse(AdapterModel):
     status: Literal["available", "unavailable"]
     method: Literal["joint_integrated_gradients"] | None = None
+    target: str | None = None
     integration_steps: int | None = None
     trials: list[dict[str, Any]] = Field(default_factory=list)
     failure_reason: str | None = None

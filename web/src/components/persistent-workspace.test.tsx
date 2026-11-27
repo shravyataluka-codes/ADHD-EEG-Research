@@ -80,3 +80,37 @@ describe("PersistentWorkspace signal inspection", () => {
     expect(api.getWaveform).toHaveBeenCalledWith(recording.recording_id, 0, undefined, undefined);
   });
 });
+
+describe("PersistentWorkspace model analysis", () => {
+  it("renders actual returned prediction values separately from source group metadata", async () => {
+    api.listRecordings.mockResolvedValue({ recordings: [{ ...recording, original_filename: "FADHD.mat" }], total_count: 1 });
+    api.listAnalyses.mockResolvedValue({ analyses: [], total_count: 0 });
+    api.analyzePersistentRecording.mockResolvedValue({
+      analysis_id: "actual-fadhd-cell1-analysis",
+      recording_id: recording.recording_id,
+      status: "ok",
+      predicted_class: "ADHD",
+      adhd_probability: 0.7066822648048401,
+      control_probability: 0.2933177053928375,
+      threshold: 0.5,
+      created_at: "2026-11-27T00:00:00Z",
+      model_metadata: { artifact_type: "final_cell1_transformer_handcrafted_fusion", checkpoint_filename: "final_fusion_checkpoint.pt" },
+      processing_metadata: { sampling_rate_hz: 256, epoch_count: 7, epoch_samples: 1024 },
+      scientific_limitations: [],
+      explanation: { status: "available", method: "joint_integrated_gradients", target: "ADHD-vs-Control logit margin (ADHD logit minus Control logit)", integration_steps: 128, trials: [] },
+      trials: [{ summary: { valid_epoch_count: 7, predicted_epoch_counts: { Control: 1, ADHD: 6 }, majority_vote_class: "ADHD", mean_probabilities: { Control: 0.2933177053928375, ADHD: 0.7066822648048401 } } }],
+    });
+
+    render(<PersistentWorkspace tab="Analysis" onNavigate={() => undefined} researchView={false} />);
+    await screen.findByRole("option", { name: "FADHD.mat" });
+    await userEvent.click(screen.getByRole("button", { name: "Start analysis" }));
+
+    expect(await screen.findByRole("heading", { name: "ADHD" })).toBeInTheDocument();
+    expect(screen.getByText("ADHD", { selector: "dd" })).toBeInTheDocument();
+    expect(screen.getByText("FADHD.mat", { selector: "dd" })).toBeInTheDocument();
+    expect(screen.getByText("7")).toBeInTheDocument();
+    expect(screen.getByText("final_fusion_checkpoint.pt")).toBeInTheDocument();
+    expect(screen.getByText(/ADHD model score: 0\.7067/)).toBeInTheDocument();
+    expect(screen.getByText(/6 ADHD \/ 1 Control epoch labels/)).toBeInTheDocument();
+  });
+});

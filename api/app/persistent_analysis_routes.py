@@ -118,6 +118,7 @@ async def analyze_persistent_recording(recording_id: str, body: AnalysisRequest,
         exp = Explanation(id=str(uuid.uuid4()), owner_id=owner_id, analysis_id=result.analysis_id,
                           created_at=now, content={"recording_id": recording_id,
                           "method": explanation.method, "integration_steps": explanation.integration_steps,
+                          "target": explanation.target,
                           "status": explanation.status, "metadata": {"trial_count": len(explanation.trials)},
                           "trials": explanation_trials}, recording_id=recording_id)
         try:
@@ -126,6 +127,7 @@ async def analyze_persistent_recording(recording_id: str, body: AnalysisRequest,
             # Keep the successful inference and mark the explanation unavailable.
             logger.exception("Explanation persistence failed for analysis %s", result.analysis_id)
             result_dict["explanation"] = {"status": "unavailable", "method": explanation.method,
+                "target": explanation.target,
                 "integration_steps": explanation.integration_steps, "trials": [],
                 "failure_reason": "Explanation persistence failed."}
             try:
