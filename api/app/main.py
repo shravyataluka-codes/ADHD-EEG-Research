@@ -23,7 +23,7 @@ from .service import UploadTooLargeError, analyze_csv_upload
 from .settings import Settings
 from .infrastructure.mongodb.database import MongoDatabase
 from .application.authentication import AuthenticationService
-from .infrastructure.firebase.auth import FirebaseAuthenticationProvider
+from .infrastructure.firebase.auth import FirebaseAuthenticationProvider, require_firebase_project_id
 from .infrastructure.firebase.test_auth import TestAuthenticationProvider
 from .infrastructure.mongodb.repositories import MongoUserRepository, MongoRecordingRepository, MongoAnalysisRepository, MongoExplanationRepository
 from .infrastructure.storage.local.local_storage import LocalFileStorageProvider
@@ -144,6 +144,7 @@ def create_app(settings=None, predictor_loader=None, database_factory=None, auth
                     raise RuntimeError("The test authentication provider is disabled in production.")
                 provider = TestAuthenticationProvider()
             else:
+                require_firebase_project_id(configuration.firebase_project_id)
                 provider = FirebaseAuthenticationProvider(
                     configuration.firebase_project_id,
                     configuration.firebase_credentials_path,
@@ -195,7 +196,7 @@ def create_app(settings=None, predictor_loader=None, database_factory=None, auth
         CORSMiddleware,
         allow_origins=list(configuration.allowed_origins),
         allow_credentials=False,
-        allow_methods=["GET", "POST"],
+        allow_methods=["GET", "POST", "DELETE"],
         allow_headers=["Content-Type", "Authorization"],
     )
 

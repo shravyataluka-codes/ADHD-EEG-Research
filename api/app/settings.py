@@ -28,6 +28,17 @@ DEFAULT_MAX_TOTAL_RECORDING_MEMORY_BYTES = 512 * 1024 * 1024  # 512 MB
 DEFAULT_MAX_WAVEFORM_DISPLAY_POINTS = 2000
 
 
+def _load_project_env():
+    """Load the repository root .env independently of the launch directory."""
+    try:
+        from dotenv import load_dotenv
+    except ImportError:
+        # Keep production environments without python-dotenv usable; they can
+        # provide settings through the process environment as usual.
+        return
+    load_dotenv(PROJECT_ROOT / ".env", override=False)
+
+
 def _positive_int(value, name):
     try:
         result = int(value)
@@ -154,6 +165,7 @@ class Settings:
 
     @classmethod
     def from_env(cls):
+        _load_project_env()
         app_environment = os.getenv("APP_ENV", "development").strip().lower()
         raw_origins = os.getenv("CORS_ALLOWED_ORIGINS")
         if raw_origins is None:

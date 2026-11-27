@@ -10,6 +10,14 @@ from api.app.repositories.auth_contracts import AuthenticationError, Authenticat
 LOGGER = logging.getLogger(__name__)
 
 
+def require_firebase_project_id(project_id):
+    if not project_id or not str(project_id).strip():
+        raise RuntimeError(
+            "Firebase authentication requires FIREBASE_PROJECT_ID. Set it to the existing Firebase project ID "
+            "in the backend process environment or repository root .env file."
+        )
+
+
 def _development_mode():
     return os.getenv("APP_ENV", "development").strip().lower() not in {"prod", "production"}
 
@@ -33,6 +41,13 @@ class FirebaseAuthenticationProvider:
     def _get_app(self):
         if self._app is not None:
             return self._app
+        try:
+            require_firebase_project_id(self.project_id)
+        except RuntimeError as error:
+            raise AuthenticationProviderUnavailable(
+                "FIREBASE_PROJECT_ID is required for Firebase Admin authentication. "
+                "Set it to the existing Firebase project ID in the backend environment or repository root .env."
+            ) from error
         try:
             import firebase_admin
             from firebase_admin import credentials
@@ -58,8 +73,8 @@ class FirebaseAuthenticationProvider:
         except Exception as error:
             if _development_mode():
                 LOGGER.warning(
-                    "Firebase Admin initialization failed (error_type=%s, error_message=%s, project_configured=%s, credentials_path_configured=%s, credentials_file_exists=%s).",
-                    type(error).__name__, str(error), bool(self.project_id), bool(self.credentials_path),
+                    "Firebase Admin initialization failed (error_type=%s, project_configured=%s, credentials_path_configured=%s, credentials_file_exists=%s).",
+                    type(error).__name__, bool(self.project_id), bool(self.credentials_path),
                     bool(self.credentials_path and self.credentials_path.is_file()),
                 )
             raise AuthenticationProviderUnavailable("Firebase authentication is unavailable.") from error
@@ -72,6 +87,8 @@ class FirebaseAuthenticationProvider:
             decoded = auth.verify_id_token(token, app=self._get_app(), check_revoked=True)
             return decoded
         except AuthenticationError:
+            raise
+        except AuthenticationProviderUnavailable:
             raise
         except Exception as error:
             # Firebase token exception classes vary by SDK version; classify verification

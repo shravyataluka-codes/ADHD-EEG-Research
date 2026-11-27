@@ -84,7 +84,7 @@ describe("analyzeRecording", () => {
     ];
     expect(url).toBe("http://localhost:8000/api/v1/analyze");
     expect(options.method).toBe("POST");
-    expect(options.headers).toEqual({ Authorization: "Bearer firebase-id-token" });
+    expect(new Headers(options.headers).get("Authorization")).toBe("Bearer firebase-id-token");
     expect(options.body).toBeInstanceOf(FormData);
     const formData = options.body as FormData;
     expect(formData.get("file")).toBe(file);
@@ -101,7 +101,16 @@ describe("analyzeRecording", () => {
     await expect(analyzeRecording(file, 256)).resolves.toEqual(response);
     expect(firebaseUser.getIdToken).toHaveBeenNthCalledWith(1);
     expect(firebaseUser.getIdToken).toHaveBeenNthCalledWith(2, true);
-    expect(fetchMock.mock.calls[1][1].headers).toEqual({ Authorization: "Bearer refreshed-token" });
+    expect(new Headers(fetchMock.mock.calls[1][1].headers).get("Authorization")).toBe("Bearer refreshed-token");
+  });
+
+  it("ends the session when Firebase cannot refresh a rejected token", async () => {
+    firebaseUser.getIdToken.mockReset().mockResolvedValueOnce("expired-token").mockRejectedValueOnce(new Error("refresh failed"));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 401 }));
+    const file = new File(["1,2"], "recording.csv", { type: "text/csv" });
+
+    await expect(analyzeRecording(file, 256)).rejects.toThrow("Your session expired.");
+    expect(signOutMock).toHaveBeenCalledWith(auth);
   });
 
   it("shows a safe server detail and suppresses stack traces", async () => {
@@ -134,7 +143,7 @@ describe("analyzeRecording", () => {
     const file = new File(["1,2"], "recording.csv", { type: "text/csv" });
 
     await expect(analyzeRecording(file, 256)).rejects.toThrow(
-      "Could not reach the analysis service.",
+      "The browser could not complete the API request.",
     );
   });
 });

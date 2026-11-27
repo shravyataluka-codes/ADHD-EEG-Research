@@ -158,6 +158,25 @@ def test_firebase_initializes_once_when_no_default_app(monkeypatch):
     certificate.assert_called_once_with("service.json")
 
 
+def test_firebase_requires_project_id_before_admin_initialization(monkeypatch):
+    import firebase_admin
+    initialize = MagicMock()
+    monkeypatch.setattr(firebase_admin, "initialize_app", initialize)
+
+    with pytest.raises(AuthenticationProviderUnavailable, match="FIREBASE_PROJECT_ID"):
+        FirebaseAuthenticationProvider().verify_token("signed")
+
+    initialize.assert_not_called()
+
+
+def test_startup_firebase_project_validation_is_clear():
+    from api.app.infrastructure.firebase.auth import require_firebase_project_id
+
+    with pytest.raises(RuntimeError, match="FIREBASE_PROJECT_ID"):
+        require_firebase_project_id(None)
+    assert require_firebase_project_id("drishti-detect") is None
+
+
 def test_firebase_reuses_app_initialized_by_another_provider(monkeypatch):
     import firebase_admin
     from firebase_admin import auth

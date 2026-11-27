@@ -76,9 +76,19 @@ def test_cors_allows_configured_origin_only():
             "/health",
             headers={"Origin": "https://unapproved.example"},
         )
+        delete_preflight = client.options(
+            "/api/v2/recordings/persistent/example",
+            headers={
+                "Origin": "http://localhost:3000",
+                "Access-Control-Request-Method": "DELETE",
+                "Access-Control-Request-Headers": "authorization",
+            },
+        )
 
     assert allowed.headers.get("access-control-allow-origin") == "http://localhost:3000"
     assert "access-control-allow-origin" not in denied.headers
+    assert delete_preflight.status_code == 200
+    assert "DELETE" in delete_preflight.headers.get("access-control-allow-methods", "")
 
 
 def test_production_requires_explicit_non_wildcard_cors_origins(monkeypatch):

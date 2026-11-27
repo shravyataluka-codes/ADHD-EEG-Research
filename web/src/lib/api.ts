@@ -40,15 +40,27 @@ export async function authenticatedFetch(path: string, init: RequestInit = {}): 
   const auth = getFirebaseAuth();
   const currentUser = auth.currentUser;
   if (!currentUser) throw new Error("Your session has ended. Sign in to continue.");
-  const withToken = (token: string): RequestInit => ({
-    ...init,
-    headers: { ...(init.headers as Record<string, string> | undefined), Authorization: `Bearer ${token}` },
-  });
+  let firstToken: string;
   try {
-    const firstToken = await currentUser.getIdToken();
+    firstToken = await currentUser.getIdToken();
+  } catch {
+    throw new Error("Could not retrieve your Firebase session token. Check your connection and sign in again.");
+  }
+  const withToken = (token: string): RequestInit => {
+    const headers = new Headers(init.headers);
+    headers.set("Authorization", `Bearer ${token}`);
+    return { ...init, headers };
+  };
+  try {
     let response = await fetch(`${getApiBaseUrl()}${path}`, withToken(firstToken));
     if (response.status === 401) {
-      const refreshedToken = await currentUser.getIdToken(true);
+      let refreshedToken: string;
+      try {
+        refreshedToken = await currentUser.getIdToken(true);
+      } catch {
+        await signOut(auth);
+        throw new Error("Your session expired. Sign in again to continue.");
+      }
       response = await fetch(`${getApiBaseUrl()}${path}`, withToken(refreshedToken));
       if (response.status === 401) {
         await signOut(auth);
@@ -59,7 +71,7 @@ export async function authenticatedFetch(path: string, init: RequestInit = {}): 
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") throw error;
     if (error instanceof Error && error.message.startsWith("Your session")) throw error;
-    throw new Error("Could not reach the analysis service. Check that FastAPI is running and try again.");
+    throw new Error("The browser could not complete the API request. Check the configured API address, CORS settings, and network connection.");
   }
 }
 
