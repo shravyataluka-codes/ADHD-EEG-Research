@@ -1,11 +1,13 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Activity, LogIn, LogOut } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 
 export function SiteHeader() {
   const { user, isAuthenticated, logout } = useAuth();
+  const router = useRouter();
 
   return (
     <header className="border-b border-slate-200/80 bg-white/75 backdrop-blur-xl">
@@ -37,13 +39,10 @@ export function SiteHeader() {
                 <span className="text-xs font-semibold text-indigo-950">
                   {user.name}
                 </span>
-                <span className="rounded bg-indigo-200/70 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-indigo-800">
-                  {user.role}
-                </span>
               </div>
               <button
                 type="button"
-                onClick={logout}
+                onClick={async () => { await logout(); router.replace("/login"); }}
                 title="Sign out of research session"
                 className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
               >

@@ -32,6 +32,11 @@ from api.app.ingestion.mat_reader import (
 )
 from api.app.ingestion.recording import EEGRecording
 
+_MENDELEY_TEST_SAMPLES = {
+    1: 7680, 2: 5120, 3: 5120, 4: 11520, 5: 3840,
+    6: 7680, 7: 7680, 8: 7680, 9: 7680, 10: 11520, 11: 11520,
+}
+
 
 # ---------------------------------------------------------------------------
 # Format detection
@@ -106,6 +111,108 @@ def test_mat_v5_multi_var_explicit_selection_works(mat_v5_multi_var):
     )
     assert rec.n_channels == 2
     assert rec.n_samples == 2000
+
+
+def test_mendeley_task_cell_selects_one_based_task_and_storage_slot():
+    """Exercise the documented 1x11 task-cell layout with small test data."""
+    cells = np.empty((1, 11), dtype=object)
+    for task in range(11):
+        samples = _MENDELEY_TEST_SAMPLES[task + 1]
+        values = np.empty((3, samples, 2), dtype=np.float32)
+        for slot in range(3):
+            values[slot] = task * 10 + slot
+        cells[0, task] = values
+    buf = io.BytesIO()
+    scipy.io.savemat(buf, {"task_data": cells})
+
+    rec = read_mat(
+        buf.getvalue(), "FC.mat", sampling_rate_hz=256,
+        task_index=4, storage_slot=2,
+    )
+
+    assert rec.n_channels == 2
+    assert rec.n_samples == 11520
+    assert rec.sampling_rate_hz == 256
+    assert np.all(rec.array == 31)
+    assert rec.source_metadata["task_count"] == 11
+    assert rec.source_metadata["task_index"] == 4
+    assert rec.source_metadata["storage_slot"] == 2
+
+
+def test_mendeley_task_cell_requires_selection_and_valid_rate():
+    cells = np.empty((1, 11), dtype=object)
+    for task in range(11):
+        cells[0, task] = np.zeros((2, 7680, 2), dtype=np.float32)
+    buf = io.BytesIO()
+    scipy.io.savemat(buf, {"task_data": cells})
+    content = buf.getvalue()
+
+    with pytest.raises(IngestionError, match="task_index and storage_slot"):
+        read_mat(content, "FC.mat", sampling_rate_hz=256)
+    with pytest.raises(IngestionError, match="sampling_rate_hz=256"):
+        read_mat(content, "FC.mat", sampling_rate_hz=512, task_index=1, storage_slot=1)
+    with pytest.raises(IngestionError, match="task_index must be"):
+        read_mat(content, "FC.mat", sampling_rate_hz=256, task_index=12, storage_slot=1)
+
+
+def test_mendeley_nested_slot_cells_are_unwrapped():
+    cells = np.empty((1, 11), dtype=object)
+    for task in range(11):
+        slots = np.empty((2, 1), dtype=object)
+        samples = _MENDELEY_TEST_SAMPLES[task + 1]
+        slots[0, 0] = np.full((samples, 2), 7, dtype=np.float32)
+        slots[1, 0] = np.full((samples, 2), 9, dtype=np.float32)
+        cells[0, task] = slots
+    buf = io.BytesIO()
+    scipy.io.savemat(buf, {"task_data": cells})
+
+    rec = read_mat(
+        buf.getvalue(), "MADHD.mat", sampling_rate_hz=256,
+        task_index=1, storage_slot=2,
+    )
+    assert rec.n_samples == 7680
+    assert rec.n_channels == 2
+    assert np.all(rec.array == 9)
+
+
+def test_mendeley_task_cell_rejects_unexpected_sample_count():
+    cells = np.empty((1, 11), dtype=object)
+    for task in range(11):
+        count = _MENDELEY_TEST_SAMPLES[task + 1] - (1 if task == 0 else 0)
+        cells[0, task] = np.zeros((2, count, 2), dtype=np.float32)
+    buf = io.BytesIO()
+    scipy.io.savemat(buf, {"task_data": cells})
+    with pytest.raises(IngestionError, match="expected to contain 7680 samples"):
+        read_mat(buf.getvalue(), "FC.mat", sampling_rate_hz=256, task_index=1, storage_slot=1)
+
+
+def test_mendeley_v73_task_cell_references_are_unwrapped():
+    buf = io.BytesIO()
+    with h5py.File(buf, "w") as hf:
+        refs_group = hf.create_group("#refs#")
+        refs = np.empty((11, 1), dtype=h5py.ref_dtype)
+        for task in range(11):
+            samples = _MENDELEY_TEST_SAMPLES[task + 1]
+            # h5py sees MATLAB [storage slots, samples, channels] in reverse.
+            values = np.empty((2, samples, 2), dtype=np.float32)
+            values[0, :, 0] = 1
+            values[1, :, 0] = 2
+            values[0, :, 1] = 7
+            values[1, :, 1] = 9
+            dataset = refs_group.create_dataset(f"task_{task + 1}", data=values)
+            refs[task, 0] = dataset.ref
+        cell_array = hf.create_dataset("task_data", data=refs)
+        cell_array.attrs["MATLAB_class"] = np.bytes_("cell")
+
+    rec = read_mat(
+        buf.getvalue(), "FC.mat", sampling_rate_hz=256,
+        task_index=1, storage_slot=2,
+    )
+    assert rec.provenance == "mat_v7.3_hdf5"
+    assert rec.n_samples == 7680
+    assert rec.n_channels == 2
+    assert np.all(rec.array[:, 0] == 7)
+    assert np.all(rec.array[:, 1] == 9)
 
 
 def test_mat_v5_missing_variable_raises(mat_v5_single_var):

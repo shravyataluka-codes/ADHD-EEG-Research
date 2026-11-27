@@ -47,8 +47,9 @@ Limitations
 -----------
 * 3D arrays are stored in full.  The canonical ``array`` attribute holds a
   view of the first (or selected) trial.
-* Cell arrays, nested structs, and function handles are not supported as the
-  primary EEG variable.
+* MATLAB v5 and v7.3 task cell arrays are supported for the Mendeley 1×11
+  task layout when the task and storage slot are selected explicitly.
+  Other cell arrays, nested structs, and function handles are not supported.
 * No automatic filtering, resampling, normalisation, or artifact removal.
 * The 56-to-60 channel discrepancy in the ADHD dataset's ``chan.mat`` is
   not resolved here; ``chan.mat``-style structs are extracted as metadata only.
@@ -93,6 +94,14 @@ _CHANNEL_AXIS_MAX = 512
 
 # Minimum samples for a valid EEG recording.
 _MIN_SAMPLES = 2
+
+# Published task durations for the Mendeley ADHD-HC recordings, converted at
+# their stated 256 Hz sampling rate.  These are input-integrity checks only.
+_MENDELEY_TASK_SAMPLES = {
+    1: 30 * 256, 2: 20 * 256, 3: 20 * 256, 4: 45 * 256,
+    5: 15 * 256, 6: 30 * 256, 7: 30 * 256, 8: 30 * 256,
+    9: 30 * 256, 10: 45 * 256, 11: 45 * 256,
+}
 
 
 # ---------------------------------------------------------------------------
@@ -251,6 +260,17 @@ def _infer_orientation_3d(
     return trial_axis, sample_axis, channel_axis, note
 
 
+def _validate_mendeley_axes(time_axis: int | None, channel_axis: int | None) -> None:
+    """Reject axis overrides that contradict the documented Mendeley layout."""
+    if time_axis is None and channel_axis is None:
+        return
+    if (time_axis, channel_axis) != (0, 1):
+        raise IngestionError(
+            "Mendeley task-cell data is normalized to [samples, 2 channel slots]; "
+            "time_axis/channel_axis overrides must be (0, 1)."
+        )
+
+
 # ---------------------------------------------------------------------------
 # MAT v5 reader
 # ---------------------------------------------------------------------------
@@ -261,6 +281,9 @@ def _read_mat_v5(
     variable_name: str | None,
     time_axis: int | None,
     channel_axis: int | None,
+    sampling_rate_hz: float | None = None,
+    task_index: int | None = None,
+    storage_slot: int | None = None,
 ) -> tuple[np.ndarray, str | None, dict, list[str], list[str]]:
     """Load a MAT v5 file and return ``(array, varname, metadata, warnings, candidates)``.
 
@@ -276,6 +299,17 @@ def _read_mat_v5(
     public_keys = [k for k in mat if not k.startswith("__")]
     variable_summaries = {k: _summarise_variable(k, mat[k]) for k in public_keys}
 
+    # Mendeley ADHD-HC source files store 11 task recordings in a MATLAB
+    # cell array.  The selected task contains either a numeric
+    # [storage_slot, samples, 2] array or a nested cell array with one
+    # numeric [samples, 2] array per storage slot.
+    task_candidates = [
+        k for k in public_keys
+        if isinstance(mat[k], np.ndarray)
+        and mat[k].dtype == object
+        and mat[k].size == 11
+    ]
+
     numeric_candidates = [
         k for k, s in variable_summaries.items()
         if s.get("is_numeric") and s.get("type") == "numeric_array"
@@ -283,22 +317,25 @@ def _read_mat_v5(
     ]
 
     if variable_name is None:
-        if len(numeric_candidates) == 0:
+        if len(numeric_candidates) == 0 and len(task_candidates) == 1:
+            variable_name = task_candidates[0]
+        elif len(numeric_candidates) == 0 and not task_candidates:
             raise IngestionError(
                 "MAT v5 file contains no large numeric arrays suitable as EEG data.  "
                 f"Variables found: {list(public_keys)}"
             )
-        if len(numeric_candidates) > 1:
+        elif len(numeric_candidates) > 1 or (numeric_candidates and task_candidates):
             raise AmbiguousStructureError(
-                f"MAT v5 file contains {len(numeric_candidates)} candidate numeric "
-                f"arrays: {numeric_candidates}.  "
+                f"MAT v5 file has ambiguous candidate EEG variables: numeric arrays="
+                f"{numeric_candidates}, task cell arrays={task_candidates}.  "
                 "Provide variable_name to select the EEG variable."
             )
-        variable_name = numeric_candidates[0]
-        warnings_out.append(
-            f"Variable '{variable_name}' was auto-selected (the only large numeric "
-            f"array).  Candidates: {numeric_candidates}."
-        )
+        elif numeric_candidates:
+            variable_name = numeric_candidates[0]
+            warnings_out.append(
+                f"Variable '{variable_name}' was auto-selected (the only large numeric "
+                f"array).  Candidates: {numeric_candidates}."
+            )
 
     if variable_name not in mat:
         raise IngestionError(
@@ -307,6 +344,86 @@ def _read_mat_v5(
         )
 
     raw = mat[variable_name]
+    if isinstance(raw, np.ndarray) and raw.dtype == object:
+        if raw.size != 11:
+            raise IngestionError(
+                f"MAT variable '{variable_name}' is a cell array with {raw.size} "
+                "entries; the supported Mendeley task structure has 11."
+            )
+        if task_index is None or storage_slot is None:
+            raise IngestionError(
+                "This MATLAB cell array contains 11 task cells. Provide both "
+                "task_index and storage_slot (one-based) to select a recording."
+            )
+        if not 1 <= task_index <= 11:
+            raise IngestionError("task_index must be between 1 and 11 (one-based).")
+        selected_task = raw.reshape(-1, order="F")[task_index - 1]
+        task_shape = list(selected_task.shape) if isinstance(selected_task, np.ndarray) else []
+        # Some MATLAB files wrap the numeric [slots, samples, channels] task
+        # array in a scalar cell. Preserve a singleton slot-cell so slot 1
+        # can still be selected explicitly below.
+        if isinstance(selected_task, np.ndarray) and selected_task.dtype == object and selected_task.size == 1:
+            wrapped = selected_task.reshape(-1)[0]
+            if isinstance(wrapped, np.ndarray) and wrapped.dtype != object and wrapped.ndim == 3:
+                selected_task = wrapped
+        if isinstance(selected_task, np.ndarray) and selected_task.dtype == object:
+            if not 1 <= storage_slot <= selected_task.size:
+                raise IngestionError(
+                    f"storage_slot must be between 1 and {selected_task.size} "
+                    "for the selected task."
+                )
+            selected_task = selected_task.reshape(-1, order="F")[storage_slot - 1]
+            while isinstance(selected_task, np.ndarray) and selected_task.dtype == object and selected_task.size == 1:
+                selected_task = selected_task.reshape(-1)[0]
+            selected_array = np.asarray(selected_task)
+        else:
+            selected_array = np.asarray(selected_task)
+            if selected_array.ndim != 3:
+                raise IngestionError(
+                    "Selected task cell must contain a 3D [storage slots, samples, "
+                    "2 channels] array or a cell array of per-slot 2D arrays."
+                )
+            if not 1 <= storage_slot <= selected_array.shape[0]:
+                raise IngestionError(
+                    f"storage_slot must be between 1 and {selected_array.shape[0]} "
+                    "for the selected task."
+                )
+            selected_array = selected_array[storage_slot - 1]
+        if selected_array.ndim != 2 or selected_array.shape[1] != 2:
+            raise IngestionError(
+                "Selected Mendeley recording must have dimensions [samples, 2 "
+                f"channel slots]; received {selected_array.shape}."
+            )
+        if not _is_numeric_dtype(selected_array.dtype) or np.iscomplexobj(selected_array):
+            raise IngestionError("Selected task/storage slot is not real numeric EEG data.")
+        if sampling_rate_hz != 256:
+            raise IngestionError(
+                "Mendeley task-cell recordings require sampling_rate_hz=256."
+            )
+        expected_samples = _MENDELEY_TASK_SAMPLES[task_index]
+        if selected_array.shape[0] != expected_samples:
+            raise IngestionError(
+                f"Task {task_index} is expected to contain {expected_samples} samples "
+                f"at 256 Hz; received {selected_array.shape[0]}."
+            )
+        _validate_mendeley_axes(time_axis, channel_axis)
+        array = selected_array.astype(np.float64, copy=False)
+        metadata = {
+            "mat_format": "mat_v5",
+            "variable_name": variable_name,
+            "variable_shape": list(raw.shape),
+            "variable_dtype": str(raw.dtype),
+            "all_variables": variable_summaries,
+            "numeric_candidates": numeric_candidates,
+            "task_count": 11,
+            "task_index": task_index,
+            "storage_slot": storage_slot,
+            "selected_task_shape": task_shape,
+            "selected_recording_shape": list(array.shape),
+            "sampling_rate_hz_validated": 256,
+        }
+        return array, variable_name, metadata, warnings_out, numeric_candidates
+
     if not isinstance(raw, np.ndarray):
         raise IngestionError(
             f"Variable '{variable_name}' is not a numeric array "
@@ -363,6 +480,9 @@ def _read_mat_hdf5(
     variable_name: str | None,
     time_axis: int | None,
     channel_axis: int | None,
+    sampling_rate_hz: float | None = None,
+    task_index: int | None = None,
+    storage_slot: int | None = None,
 ) -> tuple[np.ndarray, str | None, dict, list[str], list[str]]:
     """Load a MAT v7.3 (HDF5) file; return ``(array, varname, metadata, warnings, candidates)``."""
     warnings_out: list[str] = []
@@ -382,24 +502,33 @@ def _read_mat_hdf5(
             and s.get("is_numeric")
             and s.get("n_elements", 0) > _METADATA_MAX_ELEMENTS
         ]
+        task_candidates = [
+            k for k in top_keys
+            if isinstance(hf[k], h5py.Dataset)
+            and h5py.check_dtype(ref=hf[k].dtype) is not None
+            and hf[k].size == 11
+        ]
 
         if variable_name is None:
-            if len(numeric_candidates) == 0:
+            if len(numeric_candidates) == 0 and len(task_candidates) == 1:
+                variable_name = task_candidates[0]
+            elif len(numeric_candidates) == 0 and not task_candidates:
                 raise IngestionError(
                     "MAT v7.3 file contains no large numeric datasets.  "
                     f"Top-level keys: {top_keys}"
                 )
-            if len(numeric_candidates) > 1:
+            elif len(numeric_candidates) > 1 or (numeric_candidates and task_candidates):
                 raise AmbiguousStructureError(
-                    f"MAT v7.3 file contains {len(numeric_candidates)} candidate "
-                    f"numeric datasets: {numeric_candidates}.  "
+                    f"MAT v7.3 file has ambiguous candidate EEG variables: numeric "
+                    f"datasets={numeric_candidates}, task cell arrays={task_candidates}.  "
                     "Provide variable_name to select the EEG variable."
                 )
-            variable_name = numeric_candidates[0]
-            warnings_out.append(
-                f"Dataset '{variable_name}' was auto-selected (the only large numeric "
-                f"dataset).  Candidates: {numeric_candidates}."
-            )
+            elif numeric_candidates:
+                variable_name = numeric_candidates[0]
+                warnings_out.append(
+                    f"Dataset '{variable_name}' was auto-selected (the only large numeric "
+                    f"dataset).  Candidates: {numeric_candidates}."
+                )
 
         if variable_name not in hf:
             raise IngestionError(
@@ -408,6 +537,101 @@ def _read_mat_hdf5(
             )
 
         item = hf[variable_name]
+        if (
+            isinstance(item, h5py.Dataset)
+            and h5py.check_dtype(ref=item.dtype) is not None
+        ):
+            if item.size != 11:
+                raise IngestionError(
+                    f"MAT variable '{variable_name}' is a cell array with {item.size} "
+                    "entries; the supported Mendeley task structure has 11."
+                )
+            if task_index is None or storage_slot is None:
+                raise IngestionError(
+                    "This MATLAB cell array contains 11 task cells. Provide both "
+                    "task_index and storage_slot (one-based) to select a recording."
+                )
+            if not 1 <= task_index <= 11:
+                raise IngestionError("task_index must be between 1 and 11 (one-based).")
+            task_ref = item[()].reshape(-1)[task_index - 1]
+            if not task_ref:
+                raise IngestionError(f"MAT task cell {task_index} is empty.")
+            task_item = hf[task_ref]
+            task_shape = list(task_item.shape)
+            if isinstance(task_item, h5py.Dataset) and h5py.check_dtype(ref=task_item.dtype) is not None:
+                if not 1 <= storage_slot <= task_item.size:
+                    raise IngestionError(
+                        f"storage_slot must be between 1 and {task_item.size} "
+                        "for the selected task."
+                    )
+                slot_ref = task_item[()].reshape(-1)[storage_slot - 1]
+                if not slot_ref:
+                    raise IngestionError(f"MAT storage slot {storage_slot} is empty.")
+                signal_item = hf[slot_ref]
+                signal = _h5_read_numeric(signal_item)
+                if signal.ndim == 2:
+                    selected_array = signal.T
+                else:
+                    raise IngestionError(
+                        "A nested Mendeley storage slot must resolve to a 2D signal."
+                    )
+            elif isinstance(task_item, h5py.Dataset):
+                values = _h5_read_numeric(task_item)
+                if values.ndim != 3:
+                    raise IngestionError(
+                        "Selected task cell must contain a 3D [storage slots, samples, "
+                        "2 channels] array or nested storage-slot cells."
+                    )
+                # MATLAB dimensions are reversed in h5py's view.
+                values = np.transpose(values, (2, 1, 0))
+                if not 1 <= storage_slot <= values.shape[0]:
+                    raise IngestionError(
+                        f"storage_slot must be between 1 and {values.shape[0]} "
+                        "for the selected task."
+                    )
+                selected_array = values[storage_slot - 1]
+            else:
+                raise IngestionError("Selected MATLAB task reference is not a dataset.")
+            if selected_array.ndim != 2 or selected_array.shape[1] != 2:
+                raise IngestionError(
+                    "Selected Mendeley recording must have dimensions [samples, 2 "
+                    f"channel slots]; received {selected_array.shape}."
+                )
+            if sampling_rate_hz != 256:
+                raise IngestionError(
+                    "Mendeley task-cell recordings require sampling_rate_hz=256."
+                )
+            expected_samples = _MENDELEY_TASK_SAMPLES[task_index]
+            if selected_array.shape[0] != expected_samples:
+                raise IngestionError(
+                    f"Task {task_index} is expected to contain {expected_samples} samples "
+                    f"at 256 Hz; received {selected_array.shape[0]}."
+                )
+            _validate_mendeley_axes(time_axis, channel_axis)
+            metadata = {
+                "mat_format": "mat_v7.3_hdf5",
+                "variable_name": variable_name,
+                "h5py_shape": list(item.shape),
+                "matlab_inferred_shape": list(reversed(item.shape)),
+                "variable_dtype": str(item.dtype),
+                "hdf5_attributes": {},
+                "all_variables": variable_summaries,
+                "numeric_candidates": numeric_candidates,
+                "task_count": 11,
+                "task_index": task_index,
+                "storage_slot": storage_slot,
+                "selected_task_shape_h5py": task_shape,
+                "selected_recording_shape": list(selected_array.shape),
+                "sampling_rate_hz_validated": 256,
+            }
+            warnings_out.append(
+                "MATLAB v7.3 cell-array references were resolved and MATLAB axes "
+                "were converted to [samples, channel slots]."
+            )
+            return (
+                selected_array.astype(np.float64, copy=False), variable_name,
+                metadata, warnings_out, numeric_candidates,
+            )
         if isinstance(item, h5py.Group):
             raise UnsupportedFormatError(
                 f"Variable '{variable_name}' is an HDF5 Group (likely a MATLAB struct "
@@ -615,6 +839,8 @@ def read_mat(
     time_axis: int | None = None,
     channel_axis: int | None = None,
     recording_id: str | None = None,
+    task_index: int | None = None,
+    storage_slot: int | None = None,
 ) -> EEGRecording:
     """Parse a MAT file (v5 or v7.3) into a canonical :class:`~.recording.EEGRecording`.
 
@@ -664,12 +890,14 @@ def read_mat(
 
     if provenance == "mat_v5":
         raw_array, sel_var, metadata, rd_warnings, candidates = _read_mat_v5(
-            content, variable_name, time_axis, channel_axis
+            content, variable_name, time_axis, channel_axis,
+            sampling_rate_hz, task_index, storage_slot
         )
         matlab_shape = None  # MAT v5 doesn't have axis reversal
     else:
         raw_array, sel_var, metadata, rd_warnings, candidates = _read_mat_hdf5(
-            content, variable_name, time_axis, channel_axis
+            content, variable_name, time_axis, channel_axis,
+            sampling_rate_hz, task_index, storage_slot
         )
         # For HDF5, inferred MATLAB shape is the reverse of h5py shape.
         matlab_shape = tuple(reversed(raw_array.shape))

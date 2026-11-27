@@ -26,7 +26,7 @@ class AuthenticationService:
 
     async def synchronize_user(self, identity: AuthenticatedUser) -> AuthenticatedUser:
         if self.user_repository is None:
-            return identity
+            raise RuntimeError("MongoDB user repository is unavailable.")
         user = await self.user_repository.get_by_firebase_uid(identity.firebase_uid)
         now = datetime.now(timezone.utc)
         if user is None:

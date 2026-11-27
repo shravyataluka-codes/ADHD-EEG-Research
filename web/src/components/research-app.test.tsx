@@ -7,6 +7,10 @@ import { analyzeRecording } from "@/lib/api";
 vi.mock("@/lib/api", () => ({
   analyzeRecording: vi.fn(),
 }));
+vi.mock("@/lib/auth-context", () => ({
+  useAuth: () => ({ user: { name: "Research User" }, isAuthenticated: true }),
+}));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }) }));
 
 describe("ResearchApp upload and errors", () => {
   beforeEach(() => {
@@ -25,6 +29,7 @@ describe("ResearchApp upload and errors", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Drushti Detect", { exact: true })).toBeInTheDocument();
 
+    await user.click(screen.getByRole("button", { name: "Quick analysis" }));
     const fileInput = screen.getByLabelText("Choose EEG CSV file");
     const file = new File(["channel_a,channel_b\n0.1,0.2"], "sample.csv", {
       type: "text/csv",
@@ -44,6 +49,7 @@ describe("ResearchApp upload and errors", () => {
   it("rejects an incorrect model sampling rate before the network call", async () => {
     const user = userEvent.setup();
     render(<ResearchApp />);
+    await user.click(screen.getByRole("button", { name: "Quick analysis" }));
     fireEvent.change(screen.getByLabelText("Choose EEG CSV file"), {
       target: {
         files: [

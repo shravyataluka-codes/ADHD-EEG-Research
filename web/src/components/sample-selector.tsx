@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Archive, Download, FileSpreadsheet, FlaskConical, Loader2, Sparkles } from "lucide-react";
+import { Archive, Download, FlaskConical, Loader2, Sparkles } from "lucide-react";
 
 export interface SampleItem {
   id: string;

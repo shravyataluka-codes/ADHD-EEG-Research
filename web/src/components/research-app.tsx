@@ -17,6 +17,7 @@ import { useAuth } from "@/lib/auth-context";
 import { ResultsDashboard } from "@/components/results-dashboard";
 import { SiteHeader } from "@/components/site-header";
 import { UploadPanel } from "@/components/upload-panel";
+import { PersistentWorkspace, type WorkspaceTab } from "@/components/persistent-workspace";
 import type { AnalysisResponse } from "@/lib/types";
 import {
   MODEL_SAMPLING_RATE_HZ,
@@ -52,6 +53,8 @@ const workflow = [
 
 export function ResearchApp() {
   const { user, isAuthenticated } = useAuth();
+  const [activeTab, setActiveTab] = useState<WorkspaceTab | "Quick analysis">("Overview");
+  const [researchView, setResearchView] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [samplingRate, setSamplingRate] = useState(
     String(MODEL_SAMPLING_RATE_HZ),
@@ -133,7 +136,20 @@ export function ResearchApp() {
   return (
     <div className="min-h-screen">
       <SiteHeader />
-      <main className="mx-auto w-full max-w-7xl px-5 pb-12 pt-8 sm:px-8 sm:pt-12">
+      <nav aria-label="Research workspace" className="sticky top-0 z-10 border-b border-slate-200 bg-white/95 px-4 shadow-sm backdrop-blur sm:px-8">
+        <div className="mx-auto flex max-w-7xl items-center gap-1 overflow-x-auto py-2">
+          {(["Overview", "Recordings", "Signal inspection", "Analysis", "Explainability", "History", "Reports", "Quick analysis"] as const).map((tab) => (
+            <button key={tab} type="button" aria-current={activeTab === tab ? "page" : undefined} onClick={() => setActiveTab(tab)} className={`min-h-10 shrink-0 rounded-lg px-3 text-xs font-semibold transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 sm:text-sm ${activeTab === tab ? "bg-[#243b64] text-white" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"}`}>
+              {tab}
+            </button>
+          ))}
+          <button type="button" aria-pressed={researchView} onClick={() => setResearchView((value) => !value)} className="ml-auto min-h-10 shrink-0 rounded-lg border border-slate-300 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">{researchView ? "Research View" : "Beginner View"}</button>
+        </div>
+      </nav>
+      <div hidden={activeTab === "Quick analysis"}>
+        <PersistentWorkspace tab={activeTab === "Quick analysis" ? "Overview" : activeTab} onNavigate={setActiveTab} researchView={researchView} />
+      </div>
+      {activeTab === "Quick analysis" && <main className="mx-auto w-full max-w-7xl px-5 pb-12 pt-8 sm:px-8 sm:pt-12">
         {/* Auth status bar */}
         {isAuthenticated && user ? (
           <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-100 bg-white/80 px-4 py-2.5 text-xs text-slate-600 shadow-sm">
@@ -142,7 +158,7 @@ export function ResearchApp() {
                 <UserCheck size={12} />
               </span>
               <span>
-                Authenticated as <strong className="text-slate-900">{user.name}</strong> ({user.role})
+                Authenticated as <strong className="text-slate-900">{user.name}</strong>
               </span>
             </div>
             <span className="text-[11px] text-slate-400">
@@ -298,7 +314,7 @@ export function ResearchApp() {
             onReset={resetAnalysis}
           />
         )}
-      </main>
+      </main>}
       <footer className="border-t border-slate-200 bg-white/70">
         <div className="mx-auto flex max-w-7xl items-center justify-between px-5 py-5 sm:px-8">
           <p className="text-xs leading-5 text-slate-500">

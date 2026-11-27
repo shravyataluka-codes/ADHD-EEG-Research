@@ -199,11 +199,15 @@ def create_app(settings=None, predictor_loader=None, database_factory=None, auth
         allow_headers=["Content-Type", "Authorization"],
     )
 
-    # Phase 2: mount EEG ingestion router
-    app.include_router(ingestion_router)
+    # Mount persistent routers before legacy dynamic routes such as
+    # /api/v2/recordings/{recording_id} and /api/v2/analyses/{analysis_id}.
+    # Otherwise those routes capture the static "persistent" segment and
+    # return a misleading not-found response before these handlers run.
     app.include_router(recording_management_router)
-    app.include_router(analyses_router)
     app.include_router(persistent_analyses_router)
+    # Phase 2: mount legacy ingestion and analysis routers after static routes.
+    app.include_router(ingestion_router)
+    app.include_router(analyses_router)
     app.include_router(auth_router)
 
     @app.exception_handler(RequestTooLargeError)

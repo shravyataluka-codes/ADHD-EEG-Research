@@ -177,6 +177,12 @@ async def upload_recording(
         None,
         description="Explicit channel axis index (0-based) for MAT files.",
     ),
+    task_index: int | None = Form(
+        None, description="One-based Mendeley task cell index (1-11)."
+    ),
+    storage_slot: int | None = Form(
+        None, description="One-based storage slot within the selected task."
+    ),
 ):
     """Upload a CSV or MAT EEG recording.
 
@@ -238,6 +244,8 @@ async def upload_recording(
                 variable_name,
                 time_axis,
                 channel_axis,
+                task_index=task_index,
+                storage_slot=storage_slot,
             )
     except AmbiguousStructureError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

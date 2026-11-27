@@ -83,7 +83,9 @@ class AnalysisService:
         exp = ExplanationResponse(status="available" if exp_available else "unavailable", method="joint_integrated_gradients" if explanations else None,
                                   integration_steps=INTEGRATION_STEPS if explanations else None, trials=explanations,
                                   failure_reason=None if exp_available else ("Not requested." if not include_explanation else "Explanation generation failed for one or more trials."))
-        model_metadata = {"artifact_type": ARTIFACT_TYPE, "training_epoch_count": 553,
+        model_metadata = {"artifact_type": ARTIFACT_TYPE,
+                          "training_example_count": 553,
+                          "optimizer_epoch_count": 2,
                           "class_mapping": dict(getattr(predictor, "class_mapping", {"Control": 0, "ADHD": 1}))}
         response = AnalysisResponse(analysis_id=str(uuid.uuid4()), recording_id=recording_id,
             status=("ok" if any(item["status"] == "ok" for item in outputs) else "no_valid_epochs"),

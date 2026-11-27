@@ -100,7 +100,8 @@ All readers produce an `EEGRecording` dataclass with:
 - Ambiguous (multiple large numeric arrays) → `AmbiguousStructureError`; user must supply `variable_name`
 - 1D arrays reshaped to `[n_samples, 1]` with warning
 - 3D arrays preserved fully in `array_3d`; orientation inferred heuristically
-- Cell arrays, nested structs, function handles: not supported as the primary EEG variable
+- The Mendeley dataset's 1×11 task-cell layout is supported when both the one-based `task_index` (1–11) and `storage_slot` are supplied. The selected task must match its published sample count at 256 Hz and contain two channel slots.
+- Other cell arrays, nested structs, and function handles are not supported as the primary EEG variable.
 
 ### MATLAB .mat v7.3 (HDF5)
 
@@ -147,6 +148,8 @@ Upload a CSV or MAT EEG recording.
 | `variable_name` | string | ❌ | MAT variable to use. Required if file has multiple candidates. |
 | `time_axis` | int | ❌ | Explicit time axis index. Overrides heuristic. |
 | `channel_axis` | int | ❌ | Explicit channel axis index. Overrides heuristic. |
+| `task_index` | int | ❌ | One-based Mendeley task cell (1–11); required with `storage_slot` for the 1×11 cell structure. |
+| `storage_slot` | int | ❌ | One-based participant/data slot within the selected task cell. |
 
 **Response:** `RecordingMetadataResponse` (200)
 

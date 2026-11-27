@@ -1,5 +1,13 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { analyzeRecording } from "@/lib/api";
+
+const { getFirebaseAuth, signOutMock, firebaseUser } = vi.hoisted(() => ({
+  getFirebaseAuth: vi.fn(),
+  signOutMock: vi.fn(),
+  firebaseUser: { getIdToken: vi.fn() },
+}));
+vi.mock("@/lib/firebase", () => ({ getFirebaseAuth }));
+vi.mock("firebase/auth", () => ({ signOut: signOutMock }));
 
 const response = {
   status: "no_valid_epochs",
@@ -45,12 +53,18 @@ const response = {
 };
 
 describe("analyzeRecording", () => {
+  const auth = { currentUser: firebaseUser };
+  beforeEach(() => {
+    firebaseUser.getIdToken.mockReset().mockResolvedValue("firebase-id-token");
+    getFirebaseAuth.mockReset().mockReturnValue(auth);
+    signOutMock.mockReset();
+  });
   afterEach(() => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
   });
 
-  it("posts the required multipart fields without setting Content-Type", async () => {
+  it("posts the required multipart fields with a Firebase bearer token", async () => {
     vi.stubEnv("NEXT_PUBLIC_API_BASE_URL", "http://localhost:8000/");
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
@@ -70,11 +84,24 @@ describe("analyzeRecording", () => {
     ];
     expect(url).toBe("http://localhost:8000/api/v1/analyze");
     expect(options.method).toBe("POST");
-    expect(options.headers).toBeUndefined();
+    expect(options.headers).toEqual({ Authorization: "Bearer firebase-id-token" });
     expect(options.body).toBeInstanceOf(FormData);
     const formData = options.body as FormData;
     expect(formData.get("file")).toBe(file);
     expect(formData.get("sampling_rate")).toBe("256");
+  });
+
+  it("refreshes the Firebase token once after an unauthorized response", async () => {
+    firebaseUser.getIdToken.mockReset().mockResolvedValueOnce("expired-token").mockResolvedValueOnce("refreshed-token");
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({ detail: "Unauthorized" }) })
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => response });
+    vi.stubGlobal("fetch", fetchMock);
+    const file = new File(["1,2"], "recording.csv", { type: "text/csv" });
+    await expect(analyzeRecording(file, 256)).resolves.toEqual(response);
+    expect(firebaseUser.getIdToken).toHaveBeenNthCalledWith(1);
+    expect(firebaseUser.getIdToken).toHaveBeenNthCalledWith(2, true);
+    expect(fetchMock.mock.calls[1][1].headers).toEqual({ Authorization: "Bearer refreshed-token" });
   });
 
   it("shows a safe server detail and suppresses stack traces", async () => {

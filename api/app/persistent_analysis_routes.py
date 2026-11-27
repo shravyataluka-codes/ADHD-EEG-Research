@@ -48,7 +48,13 @@ async def _load_recording(state, recording_id, owner_id):
             eeg = await run_in_threadpool(read_csv, content, metadata["original_filename"], metadata.get("sampling_rate_hz"))
         elif metadata.get("file_format") == "mat":
             provenance = metadata.get("provenance", {}).get("source_metadata", {})
-            eeg = await run_in_threadpool(read_mat, content, metadata["original_filename"], metadata.get("sampling_rate_hz"), provenance.get("variable_name"), provenance.get("time_axis"), provenance.get("channel_axis"))
+            eeg = await run_in_threadpool(
+                read_mat, content, metadata["original_filename"],
+                metadata.get("sampling_rate_hz"), provenance.get("variable_name"),
+                provenance.get("time_axis"), provenance.get("channel_axis"),
+                task_index=provenance.get("task_index"),
+                storage_slot=provenance.get("storage_slot"),
+            )
         else:
             raise HTTPException(422, "Stored recording format is unsupported.")
     except HTTPException:
@@ -127,12 +133,18 @@ async def analyze_persistent_recording(recording_id: str, body: AnalysisRequest,
 
 
 @router.get("", response_model=AnalysisListResponse)
-async def list_persistent_analyses(request: Request, user=Depends(get_authenticated_user), recording_id: str | None = Query(None), limit: int = 100, skip: int = 0):
+async def list_persistent_analyses(
+    request: Request,
+    user=Depends(get_authenticated_user),
+    recording_id: str | None = Query(None),
+    limit: int = Query(default=100, ge=1, le=100),
+    skip: int = Query(default=0, ge=0),
+):
     state = _deps(request, user)
     owner = user.application_user_id
     try:
-        rows = (await state.analysis_repository.list_for_recording(recording_id, owner, limit=max(1, min(limit, 100)), skip=max(skip, 0))
-                if recording_id else await state.analysis_repository.list_owned(owner, limit=max(1, min(limit, 100)), skip=max(skip, 0)))
+        rows = (await state.analysis_repository.list_for_recording(recording_id, owner, limit=limit, skip=skip)
+                if recording_id else await state.analysis_repository.list_owned(owner, limit=limit, skip=skip))
     except Exception as exc:
         logger.exception("Analysis listing failed")
         raise HTTPException(503, "Analysis storage is unavailable.") from exc

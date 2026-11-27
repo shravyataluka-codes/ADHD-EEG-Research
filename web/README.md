@@ -7,7 +7,7 @@ model inference, or explanation implementation.
 
 ## Requirements
 
-- Node.js 22 or newer
+- Node.js 24.12 or newer (Firebase SDK dependency engine requirement)
 - The existing FastAPI backend running at `http://localhost:8000`
 
 ## Run locally
