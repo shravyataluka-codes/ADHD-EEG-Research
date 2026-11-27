@@ -73,6 +73,10 @@ class MongoRecordingRepository(MongoRepository[Recording]):
     async def list_owned(self, owner_id: str, *, limit=100, skip=0):
         return await self._find_many({"owner_id": owner_id}, limit=limit, skip=skip)
 
+    async def delete_owned(self, recording_id: str, owner_id: str):
+        result = await self.collection.delete_one({"_id": recording_id, "owner_id": owner_id})
+        return result.deleted_count > 0
+
 
 class MongoAnalysisRepository(MongoRepository[Analysis]):
     collection_name, entity_type = "analyses", Analysis
@@ -86,6 +90,10 @@ class MongoAnalysisRepository(MongoRepository[Analysis]):
     async def list_for_recording(self, recording_id: str, owner_id: str, *, limit=100, skip=0):
         return await self._find_many({"recording_id": recording_id, "owner_id": owner_id}, limit=limit, skip=skip)
 
+    async def delete_for_recording(self, recording_id: str, owner_id: str):
+        result = await self.collection.delete_many({"recording_id": recording_id, "owner_id": owner_id})
+        return result.deleted_count
+
 
 class MongoExplanationRepository(MongoRepository[Explanation]):
     collection_name, entity_type = "explanations", Explanation
@@ -98,3 +106,7 @@ class MongoExplanationRepository(MongoRepository[Explanation]):
 
     async def list_for_analysis(self, analysis_id: str, owner_id: str, *, limit=100, skip=0):
         return await self._find_many({"analysis_id": analysis_id, "owner_id": owner_id}, limit=limit, skip=skip)
+
+    async def delete_for_recording(self, recording_id: str, owner_id: str):
+        result = await self.collection.delete_many({"recording_id": recording_id, "owner_id": owner_id})
+        return result.deleted_count

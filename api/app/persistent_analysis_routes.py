@@ -121,6 +121,9 @@ async def analyze_persistent_recording(recording_id: str, body: AnalysisRequest,
                           "target": explanation.target,
                           "status": explanation.status, "metadata": {"trial_count": len(explanation.trials)},
                           "trials": explanation_trials}, recording_id=recording_id)
+        first_result = next((item.get("result", {}) for item in explanation_trials if isinstance(item, dict)), {})
+        exp.content["metadata"]["baseline_description"] = first_result.get("baseline_description")
+        exp.content["metadata"]["explained_target"] = explanation.target
         try:
             await state.explanation_repository.create(exp)
         except Exception:

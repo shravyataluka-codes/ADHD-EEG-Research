@@ -31,6 +31,7 @@ from .infrastructure.storage.storage_service import StorageService
 from .recording_management import router as recording_management_router
 from .auth_routes import router as auth_router
 from .persistent_analysis_routes import router as persistent_analyses_router
+from .persistent_reports import router as persistent_reports_router
 
 
 LOGGER = logging.getLogger(__name__)
@@ -206,6 +207,7 @@ def create_app(settings=None, predictor_loader=None, database_factory=None, auth
     # return a misleading not-found response before these handlers run.
     app.include_router(recording_management_router)
     app.include_router(persistent_analyses_router)
+    app.include_router(persistent_reports_router)
     # Phase 2: mount legacy ingestion and analysis routers after static routes.
     app.include_router(ingestion_router)
     app.include_router(analyses_router)

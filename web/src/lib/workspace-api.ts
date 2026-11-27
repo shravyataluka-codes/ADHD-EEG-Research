@@ -125,6 +125,25 @@ export async function getExplanation(id: string) {
   return readResponse<Record<string, unknown>>(`/api/v2/analyses/persistent/${encodeURIComponent(id)}/explanation`);
 }
 
+export async function getReportAvailability(id: string) {
+  return readResponse<{ analysis_id: string; recording_available: boolean; explanation_available: boolean; prediction_available: boolean }>(
+    `/api/v2/analyses/persistent/${encodeURIComponent(id)}/report/availability`,
+  );
+}
+
+export async function downloadAnalysisReport(id: string) {
+  const response = await authenticatedFetch(`/api/v2/analyses/persistent/${encodeURIComponent(id)}/report`);
+  if (!response.ok) {
+    let detail = "";
+    try {
+      const payload = await response.json() as { detail?: unknown };
+      if (typeof payload.detail === "string") detail = payload.detail;
+    } catch { /* use a safe status message */ }
+    throw new Error(detail || `Report download failed (HTTP ${response.status}).`);
+  }
+  return response.blob();
+}
+
 export async function getWaveform(id: string, trialIndex = 0, startSeconds?: number, endSeconds?: number) {
   const query = new URLSearchParams({ trial_index: String(trialIndex), max_points: "2000" });
   if (startSeconds !== undefined) query.set("start_s", String(startSeconds));

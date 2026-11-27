@@ -90,6 +90,7 @@ class AnalysisService:
                           "training_example_count": 553,
                           "optimizer_epoch_count": 2,
                           "class_mapping": dict(getattr(predictor, "class_mapping", {"Control": 0, "ADHD": 1}))}
+        preprocessing_configuration = getattr(predictor, "preprocessing_configuration", None)
         response = AnalysisResponse(analysis_id=str(uuid.uuid4()), recording_id=recording_id,
             status=("ok" if any(item["status"] == "ok" for item in outputs) else "no_valid_epochs"),
             predicted_class=predicted, adhd_probability=adhd,
@@ -97,6 +98,7 @@ class AnalysisService:
             processing_metadata={"sampling_rate_hz": recording.sampling_rate_hz, "trial_count": len(trials),
                                  "epoch_count": sum(item["summary"].get("valid_epoch_count", 0) for item in outputs),
                                  "epoch_samples": 1024, "edge_trim_samples_per_side": 256,
+                                 "preprocessing": preprocessing_configuration,
                                  "aggregation": "For a single continuous trial, the recording-level model scores are arithmetic means of epoch softmax outputs; the recording-level class applies the 0.5 ADHD threshold to the mean ADHD score. Epoch labels are also thresholded individually and counted for the descriptive majority-vote summary. Ties have no majority class.",
                                  "provenance": recording.provenance},
             created_at=datetime.now(timezone.utc), scientific_limitations=LIMITATIONS, explanation=exp, trials=outputs)

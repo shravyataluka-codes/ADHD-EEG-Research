@@ -6,9 +6,11 @@ import { ResponsiveChartContainer } from "@/components/charts/responsive-chart-c
 import { channelDisplayName, channelMappingSource, datasetGroup } from "@/lib/signal-metadata";
 import {
   analyzePersistentRecording,
+  downloadAnalysisReport,
   downloadRecording,
   getAnalysis,
   getExplanation,
+  getReportAvailability,
   getWaveform,
   inspectMat,
   listAnalyses,
@@ -52,6 +54,10 @@ export function PersistentWorkspace({ tab, onNavigate, researchView }: { tab: Wo
   const [startSeconds, setStartSeconds] = useState("");
   const [endSeconds, setEndSeconds] = useState("");
   const [explanation, setExplanation] = useState<Record<string, unknown> | null>(null);
+  const [selectedReportId, setSelectedReportId] = useState("");
+  const [reportAvailability, setReportAvailability] = useState<{ analysis_id: string; recording_available: boolean; explanation_available: boolean; prediction_available: boolean } | null>(null);
+  const [reportLoading, setReportLoading] = useState(false);
+  const [reportError, setReportError] = useState("");
 
   async function refreshRecordings() {
     setRecordingsLoading(true); setRecordingError("");
@@ -64,13 +70,25 @@ export function PersistentWorkspace({ tab, onNavigate, researchView }: { tab: Wo
   }
   async function refreshHistory() {
     setHistoryLoading(true); setHistoryError("");
-    try { setAnalyses((await listAnalyses()).analyses); }
+    try {
+      const saved = (await listAnalyses()).analyses;
+      setAnalyses(saved);
+      setSelectedReportId((current) => saved.some((analysis) => analysis.analysis_id === current) ? current : saved[0]?.analysis_id || "");
+    }
     catch (error) { setHistoryError(error instanceof Error ? error.message : "Could not load analysis history."); }
     finally { setHistoryLoading(false); }
   }
   useEffect(() => {
     void Promise.resolve().then(() => { void refreshRecordings(); void refreshHistory(); });
   }, []);
+  useEffect(() => {
+    if (tab !== "Reports" || !selectedReportId) return;
+    let cancelled = false;
+    void getReportAvailability(selectedReportId)
+      .then((availability) => { if (!cancelled) setReportAvailability(availability); })
+      .catch((error) => { if (!cancelled) { setReportAvailability(null); setReportError(error instanceof Error ? error.message : "Report availability could not be checked."); } });
+    return () => { cancelled = true; };
+  }, [tab, selectedReportId]);
 
   async function inspectSelectedMat() {
     if (!uploadFile || !uploadFile.name.toLowerCase().endsWith(".mat")) return setActionError("Choose a MATLAB .mat file to inspect.");
@@ -110,10 +128,15 @@ export function PersistentWorkspace({ tab, onNavigate, researchView }: { tab: Wo
   }
 
   async function deleteRecording(recording: PersistentRecording) {
-    if (!window.confirm(`Delete “${recording.original_filename}” and its stored recording file?`)) return;
+    if (!window.confirm(`Delete “${recording.original_filename}”, its stored file, and all saved analyses and explanations linked to this recording?`)) return;
     setBusy(true); setActionError("");
-    try { await removeRecording(recording.recording_id); if (selectedRecording === recording.recording_id) { setSelectedRecording(""); setWaveform(null); } await refreshRecordings(); }
-    catch (error) { setActionError(error instanceof Error ? error.message : "Delete failed."); }
+    try {
+      await removeRecording(recording.recording_id);
+      if (selectedRecording === recording.recording_id) { setSelectedRecording(""); setWaveform(null); }
+      if (selectedAnalysis?.recording_id === recording.recording_id) { setSelectedAnalysis(null); setExplanation(null); }
+      await refreshRecordings(); await refreshHistory();
+    }
+    catch (error) { setActionError(error instanceof Error ? error.message : "Delete failed."); await refreshHistory(); }
     finally { setBusy(false); }
   }
 
@@ -172,6 +195,17 @@ export function PersistentWorkspace({ tab, onNavigate, researchView }: { tab: Wo
     try { setSelectedAnalysis(await getAnalysis(id)); setExplanation(null); }
     catch (error) { setActionError(error instanceof Error ? error.message : "Could not open the saved analysis."); }
     finally { setBusy(false); }
+  }
+
+  async function downloadAnalysisPdf(id: string) {
+    setReportLoading(true); setReportError("");
+    try {
+      const blob = await downloadAnalysisReport(id);
+      const url = URL.createObjectURL(blob); const link = document.createElement("a");
+      link.href = url; link.download = `drushti-detect-report-${id.replace(/[^A-Za-z0-9_-]/g, "") || "analysis"}.pdf`;
+      document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
+    } catch (error) { setReportError(error instanceof Error ? error.message : "Report download failed."); }
+    finally { setReportLoading(false); }
   }
 
   async function loadExplanation() {
@@ -289,11 +323,26 @@ export function PersistentWorkspace({ tab, onNavigate, researchView }: { tab: Wo
     {tab === "History" && <section>
       <Header title="Analysis history" detail="Saved analysis responses are loaded from the backend. Opening an analysis does not rerun inference." />
       {historyError && <p className="mt-5 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900" role="alert">Could not load saved analyses: {historyError}</p>}
-      {historyLoading ? <p className="mt-5 text-sm text-slate-500">Loading saved analyses…</p> : analyses.length === 0 ? <Empty message="No persisted analyses are available for this account." /> : <ul className="mt-5 divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white">{analyses.map((analysis) => <li key={analysis.analysis_id} className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"><div><p className="font-medium">{analysis.predicted_class ?? "No recording-level prediction"}</p><p className="mt-1 text-xs text-slate-500">{dateLabel(analysis.created_at)} · {analysis.status} · Recording {analysis.recording_id}</p></div><button className={smallButton} disabled={busy} onClick={() => void openHistoricalAnalysis(analysis.analysis_id)}>Open saved results</button></li>)}</ul>}
+      {historyLoading ? <p className="mt-5 text-sm text-slate-500">Loading saved analyses…</p> : analyses.length === 0 ? <Empty message="No persisted analyses are available for this account." /> : <ul className="mt-5 divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white">{analyses.map((analysis) => <li key={analysis.analysis_id} className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"><div><p className="font-medium">{analysis.predicted_class ?? "No recording-level prediction"}</p><p className="mt-1 text-xs text-slate-500">{dateLabel(analysis.created_at)} · {analysis.status} · Recording {analysis.recording_id}</p></div><div className="flex flex-wrap gap-2"><button className={smallButton} disabled={busy} onClick={() => void openHistoricalAnalysis(analysis.analysis_id)}>Open saved results</button><button className={smallButton} disabled={reportLoading} onClick={() => void downloadAnalysisPdf(analysis.analysis_id)}>{reportLoading ? "Preparing PDF…" : "Download PDF"}</button></div></li>)}</ul>}
+      {reportError && <p className="mt-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900" role="alert">{reportError}</p>}
       {selectedAnalysis && <AnalysisSummary analysis={selectedAnalysis} recording={recordings.find((recording) => recording.recording_id === selectedAnalysis.recording_id)} researchView={researchView} />}
     </section>}
 
-    {tab === "Reports" && <section><Header title="Research reports" detail="Report generation is not available in the connected backend." /><div className="mt-5 rounded-2xl border border-dashed border-slate-300 bg-white p-6"><h2 className="font-semibold">Reports are not available yet</h2><p className="mt-2 text-sm leading-6 text-slate-600">No report generation or report history endpoints were found in the backend. This area is reserved for a future integration; no downloadable report is fabricated.</p></div></section>}
+    {tab === "Reports" && <section>
+      <Header title="Research reports" detail="Generate a PDF from a saved analysis, its stored recording metadata, and its persisted Integrated Gradients explanation." />
+      {historyError && <p className="mt-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900" role="alert">Saved analysis history is unavailable: {historyError}</p>}
+      {historyLoading ? <p className="mt-5 text-sm text-slate-500">Loading saved analyses…</p> : analyses.length === 0 ? <Empty message="No saved analyses are available for reports. Run an analysis first." /> : <div className="mt-5 max-w-3xl rounded-2xl border border-slate-200 bg-white p-5">
+        <label htmlFor="report-analysis" className="block text-sm font-semibold text-slate-800">Saved analysis</label>
+        <select id="report-analysis" value={selectedReportId} onChange={(event) => { setSelectedReportId(event.target.value); setReportAvailability(null); setReportError(""); }} className="mt-2 min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm">
+          {analyses.map((analysis) => <option key={analysis.analysis_id} value={analysis.analysis_id}>{analysis.predicted_class ?? "No recording-level prediction"} · {dateLabel(analysis.created_at)} · {analysis.analysis_id}</option>)}
+        </select>
+        {reportError && <p className="mt-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900" role="alert">{reportError}</p>}
+        {reportLoading && <p className="mt-3 text-sm text-slate-500" role="status">Preparing the saved report…</p>}
+        {selectedReportId && reportAvailability?.analysis_id !== selectedReportId && !reportError && <p className="mt-3 text-sm text-slate-500" role="status">Checking saved report data…</p>}
+        {reportAvailability?.analysis_id === selectedReportId && <div className="mt-4 rounded-lg bg-slate-50 p-4 text-sm"><p className="font-medium">Report data availability</p><ul className="mt-2 space-y-1 text-slate-600"><li>Saved analysis: available</li><li>Recording metadata: {reportAvailability.recording_available ? "available" : "missing; report will label those fields"}</li><li>Persisted explanation: {reportAvailability.explanation_available ? "available" : "missing; attribution charts will be omitted and identified"}</li><li>Recording-level prediction: {reportAvailability.prediction_available ? "available" : "missing; report will identify it"}</li></ul></div>}
+        <button className={`${primaryButton} mt-4`} disabled={!selectedReportId || reportAvailability?.analysis_id !== selectedReportId || reportLoading || historyLoading} onClick={() => void downloadAnalysisPdf(selectedReportId)}>{reportLoading ? "Preparing PDF…" : "Generate and download PDF"}</button>
+      </div>}
+    </section>}
   </div>;
 }
 

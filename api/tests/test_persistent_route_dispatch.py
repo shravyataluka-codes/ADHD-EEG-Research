@@ -7,7 +7,7 @@ from starlette.routing import Match
 
 from api.app.domain.auth import AuthenticatedUser
 from api.app.main import create_app
-from api.app.recording_management import get_persistent_waveform, list_persistent_recordings
+from api.app.recording_management import delete_persistent_recording, get_persistent_waveform, list_persistent_recordings
 from api.app.persistent_analysis_routes import list_persistent_analyses
 from api.app.settings import Settings
 
@@ -94,3 +94,52 @@ def test_persistent_waveform_rejects_recording_not_owned_by_user():
         raise AssertionError("waveform endpoint must hide recordings not owned by the user")
 
     assert repository.query == ("other-users-recording", "mongo-user-1")
+
+
+def test_recording_deletion_cleans_only_owned_analysis_and_explanation_relationships(monkeypatch):
+    from datetime import datetime, timezone
+    from api.app.domain.entities import Analysis, Recording
+
+    events = []
+
+    class RecordingRepository:
+        async def get_owned(self, recording_id, owner_id):
+            assert (recording_id, owner_id) == ("r1", "u1")
+            return Recording("r1", "u1", datetime.now(timezone.utc), {"storage_key": "opaque-key"})
+
+        async def delete_owned(self, recording_id, owner_id):
+            events.append(("recording", recording_id, owner_id))
+            return True
+
+    class AnalysisRepository:
+        async def delete_for_recording(self, recording_id, owner_id):
+            events.append(("analyses", recording_id, owner_id))
+            return 2
+
+    class ExplanationRepository:
+        async def delete_for_recording(self, recording_id, owner_id):
+            events.append(("explanations", recording_id, owner_id))
+            return 2
+
+    class Storage:
+        def delete(self, key):
+            events.append(("file", key))
+
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
+        recording_repository=RecordingRepository(), analysis_repository=AnalysisRepository(),
+        explanation_repository=ExplanationRepository(), file_storage=Storage(), database_error=None,
+        recordings={"r1": object()},
+    )))
+    user = AuthenticatedUser("firebase-1", application_user_id="u1")
+    async def inline_worker(function, *args, **kwargs):
+        return function(*args, **kwargs)
+    monkeypatch.setattr("api.app.recording_management.run_in_threadpool", inline_worker)
+    result = _drive(delete_persistent_recording(request, "r1", user))
+    assert result is None
+    assert events == [
+        ("explanations", "r1", "u1"),
+        ("analyses", "r1", "u1"),
+        ("file", "opaque-key"),
+        ("recording", "r1", "u1"),
+    ]
+    assert "r1" not in request.app.state.recordings

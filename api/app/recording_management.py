@@ -292,12 +292,26 @@ async def get_persistent_waveform(
 @router.delete("/persistent/{recording_id}", status_code=204)
 async def delete_persistent_recording(request: Request, recording_id: str, user=Depends(get_authenticated_user)):
     row, storage = await _owned(request, recording_id, user)
+    owner_id = user.application_user_id
+    analysis_repository = getattr(request.app.state, "analysis_repository", None)
+    explanation_repository = getattr(request.app.state, "explanation_repository", None)
+    if analysis_repository is None or explanation_repository is None:
+        raise HTTPException(503, "Recording relationship cleanup is unavailable.")
+    try:
+        # Both bulk deletes are unbounded and owner scoped. Explanation records
+        # carry recording_id as well as analysis_id, so repeated analyses are
+        # cleaned without truncating at the history pagination limit.
+        await explanation_repository.delete_for_recording(recording_id, owner_id)
+        await analysis_repository.delete_for_recording(recording_id, owner_id)
+    except Exception as exc:
+        logger.exception("Recording relationship cleanup failed")
+        raise HTTPException(503, "Related analysis records could not be cleaned up.") from exc
     key = row.metadata.get("storage_key")
     try:
         await run_in_threadpool(storage.delete, key)
     except StorageError as exc:
         logger.exception("Recording file deletion failed")
         raise HTTPException(503, "Recording storage is unavailable.") from exc
-    if not await request.app.state.recording_repository.delete(recording_id):
+    if not await request.app.state.recording_repository.delete_owned(recording_id, owner_id):
         raise HTTPException(503, "Recording metadata could not be deleted.")
     request.app.state.recordings.pop(recording_id, None)

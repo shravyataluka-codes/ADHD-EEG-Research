@@ -16,6 +16,8 @@ const api = vi.hoisted(() => ({
   analyzePersistentRecording: vi.fn(),
   getAnalysis: vi.fn(),
   getExplanation: vi.fn(),
+  getReportAvailability: vi.fn(),
+  downloadAnalysisReport: vi.fn(),
 }));
 
 vi.mock("@/lib/workspace-api", () => api);
@@ -112,5 +114,37 @@ describe("PersistentWorkspace model analysis", () => {
     expect(screen.getByText("final_fusion_checkpoint.pt")).toBeInTheDocument();
     expect(screen.getByText(/ADHD model score: 0\.7067/)).toBeInTheDocument();
     expect(screen.getByText(/6 ADHD \/ 1 Control epoch labels/)).toBeInTheDocument();
+  });
+});
+
+describe("PersistentWorkspace research reports", () => {
+  it("keeps repeated analyses selectable and downloads a report for the selected saved analysis", async () => {
+    const savedAnalysis = (analysis_id: string, created_at: string) => ({
+      analysis_id, recording_id: recording.recording_id, status: "ok", predicted_class: "Control",
+      adhd_probability: 0.2, control_probability: 0.8, threshold: 0.5, created_at,
+      model_metadata: {}, processing_metadata: {}, scientific_limitations: [],
+      explanation: { status: "available" as const }, trials: [],
+    });
+    api.listRecordings.mockResolvedValue({ recordings: [recording], total_count: 1 });
+    api.listAnalyses.mockResolvedValue({ analyses: [
+      savedAnalysis("analysis-repeat-2", "2026-11-27T02:00:00Z"),
+      savedAnalysis("analysis-repeat-1", "2026-11-27T01:00:00Z"),
+    ], total_count: 2 });
+    api.getReportAvailability.mockResolvedValue({ analysis_id: "analysis-repeat-2", recording_available: true, explanation_available: true, prediction_available: true });
+    api.downloadAnalysisReport.mockResolvedValue(new Blob(["pdf"]));
+    const oldCreate = URL.createObjectURL;
+    const oldRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => "blob:report");
+    URL.revokeObjectURL = vi.fn();
+
+    render(<PersistentWorkspace tab="Reports" onNavigate={() => undefined} researchView={false} />);
+    const select = await screen.findByRole("combobox", { name: "Saved analysis" });
+    expect(select.querySelectorAll("option")).toHaveLength(2);
+    expect(await screen.findByText("Persisted explanation: available")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Generate and download PDF" }));
+    expect(api.downloadAnalysisReport).toHaveBeenCalledWith("analysis-repeat-2");
+
+    URL.createObjectURL = oldCreate;
+    URL.revokeObjectURL = oldRevoke;
   });
 });
