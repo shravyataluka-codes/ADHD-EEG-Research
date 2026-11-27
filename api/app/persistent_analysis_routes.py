@@ -10,7 +10,7 @@ from fastapi.concurrency import run_in_threadpool
 from api.app.auth_routes import get_authenticated_user
 from api.app.domain.entities import Analysis, Explanation
 from api.app.ingestion.csv_reader import read_csv
-from api.app.ingestion.mat_reader import read_mat
+from api.app.ingestion.mat_reader import AmbiguousStructureError, IngestionError, UnsupportedFormatError, read_mat
 from api.app.infrastructure.storage.interfaces import StorageError
 from api.app.model_adapter.schemas import AnalysisRequest, AnalysisResponse, AnalysisListResponse
 from api.app.model_adapter.service import AnalysisError, AnalysisService
@@ -59,6 +59,10 @@ async def _load_recording(state, recording_id, owner_id):
             raise HTTPException(422, "Stored recording format is unsupported.")
     except HTTPException:
         raise
+    except UnsupportedFormatError as exc:
+        raise HTTPException(415, str(exc)) from exc
+    except (AmbiguousStructureError, IngestionError) as exc:
+        raise HTTPException(422, str(exc)) from exc
     except Exception as exc:
         logger.exception("Persisted recording could not be reloaded")
         raise HTTPException(422, "Stored recording could not be imported.") from exc

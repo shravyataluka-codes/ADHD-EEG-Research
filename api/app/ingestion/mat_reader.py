@@ -1026,6 +1026,12 @@ def inspect_mat_structure(content: bytes) -> dict:
             "format": provenance,
             "variables": variable_summaries,
             "numeric_candidates": candidates,
+            "task_cell_candidates": [
+                k for k in public_keys
+                if isinstance(mat[k], np.ndarray)
+                and mat[k].dtype == object
+                and mat[k].size == 11
+            ],
         }
 
     # HDF5
@@ -1048,4 +1054,10 @@ def inspect_mat_structure(content: bytes) -> dict:
             "format": provenance,
             "variables": variable_summaries,
             "numeric_candidates": candidates,
+            "task_cell_candidates": [
+                k for k in top_keys
+                if isinstance(hf[k], h5py.Dataset)
+                and h5py.check_dtype(ref=hf[k].dtype) is not None
+                and hf[k].size == 11
+            ],
         }

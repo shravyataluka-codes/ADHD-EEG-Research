@@ -403,6 +403,30 @@ def test_inspect_mat_hdf5_returns_candidates(mat_hdf5_single_var):
     assert len(result["numeric_candidates"]) >= 1
 
 
+def test_inspect_marks_v5_task_cell_candidates():
+    cells = np.empty((1, 11), dtype=object)
+    for index in range(11):
+        cells[0, index] = np.zeros((2, _MENDELEY_TEST_SAMPLES[index + 1], 2))
+    buf = io.BytesIO()
+    scipy.io.savemat(buf, {"task_data": cells})
+    inspected = inspect_mat_structure(buf.getvalue())
+    assert inspected["task_cell_candidates"] == ["task_data"]
+
+
+def test_inspect_marks_v73_task_cell_candidates():
+    buf = io.BytesIO()
+    with h5py.File(buf, "w") as hf:
+        group = hf.create_group("#refs#")
+        refs = np.empty((11, 1), dtype=h5py.ref_dtype)
+        for index in range(11):
+            dataset = group.create_dataset(f"task_{index + 1}", data=np.zeros((2, 7680, 2)))
+            refs[index, 0] = dataset.ref
+        cells = hf.create_dataset("task_data", data=refs)
+        cells.attrs["MATLAB_class"] = np.bytes_("cell")
+    inspected = inspect_mat_structure(buf.getvalue())
+    assert inspected["task_cell_candidates"] == ["task_data"]
+
+
 def test_inspect_empty_raises():
     with pytest.raises(IngestionError, match="empty"):
         inspect_mat_structure(b"")

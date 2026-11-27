@@ -245,3 +245,19 @@ def test_utf8_bom_handled():
     csv_bom = b"\xef\xbb\xbf" + b"a,b\n1.0,2.0\n3.0,4.0\n"
     rec = read_csv(csv_bom, "bom.csv")
     assert rec.n_channels == 2
+
+
+def test_model_incompatibilities_are_reported_as_warnings():
+    wrong_shape = read_csv(b"a,b,c\n1,2,3\n4,5,6\n", "three.csv", sampling_rate_hz=512)
+    assert any("exactly 2" in warning for warning in wrong_shape.warnings)
+    assert any("requires 256 Hz" in warning for warning in wrong_shape.warnings)
+    assert wrong_shape.import_status == "warnings"
+
+
+@pytest.mark.parametrize("content", [
+    b"a,,c\n1,2,3\n4,5,6\n",
+    b"bad-value,2\n3,4\n",
+])
+def test_malformed_first_row_is_not_discarded_as_a_header(content):
+    with pytest.raises(IngestionError, match="line 1"):
+        read_csv(content, "malformed.csv", sampling_rate_hz=256)

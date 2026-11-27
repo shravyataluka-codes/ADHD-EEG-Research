@@ -56,6 +56,11 @@ def _is_numeric_cell(value: str) -> bool:
     return True  # NaN/inf handled separately after parsing all rows
 
 
+def _looks_like_header(row: list[str]) -> bool:
+    """Recognize a label row without swallowing missing or malformed samples."""
+    return bool(row) and all(cell.strip() and cell.strip()[0].isalpha() for cell in row)
+
+
 def _safe_float(value: str, line: int, col: int) -> float:
     """Parse *value* as float; raise :class:`IngestionError` on failure."""
     stripped = value.strip()
@@ -160,7 +165,7 @@ def read_csv(
 
             if failed_cells:
                 # First non-blank, non-numeric row: candidate header.
-                if not rows and header_names is None:
+                if not rows and header_names is None and _looks_like_header(row):
                     header_names = [cell.strip() for cell in row]
                     LOGGER.debug(
                         "CSV line %d interpreted as header: %s", line_num, header_names
@@ -213,6 +218,10 @@ def read_csv(
                 f"sampling_rate_hz must be a positive finite number; "
                 f"got {sampling_rate_hz!r}."
             )
+        if sampling_rate_hz != 256:
+            warnings.append(
+                f"Sampling rate is {sampling_rate_hz:g} Hz; the existing model pipeline requires 256 Hz."
+            )
     else:
         warnings.append(
             "No sampling rate was provided.  Time-axis calculations and "
@@ -235,6 +244,10 @@ def read_csv(
             f"CSV contains {n_channels} channel columns, which is unusually large.  "
             "Verify that the file orientation is correct (rows = samples, "
             "columns = channels)."
+        )
+    if n_channels != 2:
+        warnings.append(
+            f"CSV contains {n_channels} channels; the existing model pipeline requires exactly 2."
         )
 
     import_status: str = "warnings" if warnings else "ok"

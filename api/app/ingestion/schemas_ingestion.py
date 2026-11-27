@@ -217,6 +217,7 @@ class MatInspectResponse(IngestionAPIModel):
     format: str
     variables: list[dict[str, Any]]
     numeric_candidates: list[str]
+    task_cell_candidates: list[str] = Field(default_factory=list)
     note: str = (
         "Provide variable_name when uploading to select the EEG variable.  "
         "If numeric_candidates contains exactly one entry it will be "

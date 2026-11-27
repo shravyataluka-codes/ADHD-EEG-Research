@@ -9,12 +9,15 @@ import {
   getAnalysis,
   getExplanation,
   getWaveform,
+  inspectMat,
   listAnalyses,
   listRecordings,
+  loadRecording,
   removeRecording,
   uploadRecording,
   type PersistentAnalysis,
   type PersistentRecording,
+  type MatInspection,
   type WaveformData,
 } from "@/lib/workspace-api";
 
@@ -32,6 +35,11 @@ export function PersistentWorkspace({ tab, onNavigate, researchView }: { tab: Wo
   const [selectedRecording, setSelectedRecording] = useState("");
   const [selectedAnalysis, setSelectedAnalysis] = useState<PersistentAnalysis | null>(null);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [inspectingMat, setInspectingMat] = useState(false);
+  const [inspectedMatFile, setInspectedMatFile] = useState<File | null>(null);
+  const [matInspection, setMatInspection] = useState<MatInspection | null>(null);
+  const [variableName, setVariableName] = useState("");
+  const [uploadNotice, setUploadNotice] = useState("");
   const [samplingRate, setSamplingRate] = useState("");
   const [taskIndex, setTaskIndex] = useState("");
   const [storageSlot, setStorageSlot] = useState("");
@@ -63,19 +71,39 @@ export function PersistentWorkspace({ tab, onNavigate, researchView }: { tab: Wo
     void Promise.resolve().then(() => { void refreshRecordings(); void refreshHistory(); });
   }, []);
 
+  async function inspectSelectedMat() {
+    if (!uploadFile || !uploadFile.name.toLowerCase().endsWith(".mat")) return setActionError("Choose a MATLAB .mat file to inspect.");
+    setInspectingMat(true);
+    setBusy(true); setActionError(""); setUploadNotice("");
+    try {
+      const result = await inspectMat(uploadFile);
+      const preferred = result.task_cell_candidates.length === 1
+        ? result.task_cell_candidates[0]
+        : result.numeric_candidates.length === 1 ? result.numeric_candidates[0] : "";
+      setMatInspection(result); setInspectedMatFile(uploadFile); setVariableName(preferred);
+    } catch (error) { setMatInspection(null); setInspectedMatFile(null); setActionError(error instanceof Error ? error.message : "MAT structure inspection failed."); }
+    finally { setBusy(false); setInspectingMat(false); }
+  }
+
   async function submitUpload(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!uploadFile) return setActionError("Choose a .csv or .mat EEG file first.");
+    const isMat = uploadFile.name.toLowerCase().endsWith(".mat");
+    if (isMat && inspectedMatFile !== uploadFile) return setActionError("Inspect this MATLAB file before uploading it.");
     const rate = samplingRate.trim() ? Number(samplingRate) : undefined;
     if (samplingRate.trim() && (!Number.isFinite(rate) || (rate ?? 0) <= 0)) return setActionError("Sampling rate must be a positive number.");
     const task = taskIndex.trim() ? Number(taskIndex) : undefined;
     const slot = storageSlot.trim() ? Number(storageSlot) : undefined;
     if (taskIndex.trim() && (!Number.isInteger(task) || (task ?? 0) < 1 || (task ?? 12) > 11)) return setActionError("MAT task index must be an integer from 1 to 11.");
     if (storageSlot.trim() && (!Number.isInteger(slot) || (slot ?? 0) < 1)) return setActionError("Storage slot must be a positive whole number.");
-    setBusy(true); setActionError("");
+    const needsTaskSelection = Boolean(variableName && matInspection?.task_cell_candidates.includes(variableName));
+    if (isMat && needsTaskSelection && (!task || !slot)) return setActionError("Select both a task index and a storage slot for this MATLAB task-cell variable.");
+    setBusy(true); setActionError(""); setUploadNotice("");
     try {
-      const created = await uploadRecording(uploadFile, rate, task, slot);
-      setUploadFile(null); setSelectedRecording(created.recording_id); await refreshRecordings();
+      const created = await uploadRecording(uploadFile, rate, task, slot, isMat ? variableName || undefined : undefined);
+      const warnings = created.validation?.warnings ?? [];
+      setUploadNotice(`Upload confirmed · ID ${created.recording_id}${warnings.length ? ` · ${warnings.join(" ")}` : " · validation passed"}`);
+      setUploadFile(null); setInspectedMatFile(null); setMatInspection(null); setVariableName(""); setSamplingRate(""); setTaskIndex(""); setStorageSlot(""); setSelectedRecording(created.recording_id); await refreshRecordings();
     } catch (error) { setActionError(error instanceof Error ? error.message : "Upload failed."); }
     finally { setBusy(false); }
   }
@@ -106,7 +134,11 @@ export function PersistentWorkspace({ tab, onNavigate, researchView }: { tab: Wo
     if ((start !== undefined && (!Number.isFinite(start) || start < 0)) || (end !== undefined && (!Number.isFinite(end) || end <= 0)) || (start !== undefined && end !== undefined && end <= start)) {
       setBusy(false); return setWaveformError("Enter a valid time range with end time after start time.");
     }
-    try { setWaveform(await getWaveform(selectedRecording, Number(trialIndex), start, end)); }
+    try {
+      const loaded = await loadRecording(selectedRecording);
+      if (!loaded.loaded || loaded.recording_id !== selectedRecording) throw new Error("The stored recording was not loaded successfully.");
+      setWaveform(await getWaveform(selectedRecording, Number(trialIndex), start, end));
+    }
     catch (error) { setWaveform(null); setWaveformError(error instanceof Error ? error.message : "Signal data is unavailable."); }
     finally { setBusy(false); }
   }
@@ -159,15 +191,16 @@ export function PersistentWorkspace({ tab, onNavigate, researchView }: { tab: Wo
 
     {tab === "Recordings" && <section>
       <Header title="EEG recordings" detail="Upload and manage your stored recordings. Supported formats are based on the API: CSV and MATLAB MAT." />
+      {uploadNotice && <p role="status" className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-950">{uploadNotice}</p>}
       <form onSubmit={submitUpload} className="mt-5 grid gap-4 rounded-2xl border border-slate-200 bg-white p-5 sm:grid-cols-[1.4fr_0.8fr_auto] sm:items-end">
-        <div><label htmlFor="recording-file" className="block text-sm font-medium text-slate-800">EEG file (.csv or .mat)</label><input id="recording-file" type="file" accept=".csv,.mat" onChange={(event) => setUploadFile(event.target.files?.[0] ?? null)} className="mt-2 block w-full text-sm text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-100 file:px-3 file:py-2 file:text-sm file:font-medium" /></div>
+        <div><label htmlFor="recording-file" className="block text-sm font-medium text-slate-800">EEG file (.csv or .mat)</label><input id="recording-file" type="file" accept=".csv,.mat" onChange={(event) => { const file = event.target.files?.[0] ?? null; setUploadFile(file); setInspectedMatFile(null); setMatInspection(null); setVariableName(""); setSamplingRate(""); setTaskIndex(""); setStorageSlot(""); setUploadNotice(""); setActionError(""); }} className="mt-2 block w-full text-sm text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-100 file:px-3 file:py-2 file:text-sm file:font-medium" /></div>
+        {uploadFile?.name.toLowerCase().endsWith(".mat") && <div className="sm:col-span-3"><button type="button" className={secondaryButton} disabled={busy} onClick={() => void inspectSelectedMat()}>{inspectingMat ? "Inspecting…" : inspectedMatFile === uploadFile ? "Inspect MAT structure again" : "Inspect MAT structure"}</button>{matInspection && <div className="mt-3 rounded-lg bg-slate-50 p-3 text-sm"><p>Detected {matInspection.format}. Variables: {matInspection.variables.map((item) => `${item.name} (${item.type}${item.shape ? `, ${item.shape.join(" × ")}` : ""})`).join("; ") || "none"}.</p><label htmlFor="mat-variable" className="mt-3 block text-sm font-medium">MAT variable</label><select id="mat-variable" value={variableName} onChange={(event) => setVariableName(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"><option value="">Let the backend select if unambiguous</option>{matInspection.variables.map((item) => <option key={item.name} value={item.name}>{item.name}{matInspection.task_cell_candidates.includes(item.name) ? " · 11 task cells" : ""}</option>)}</select>{variableName && matInspection.task_cell_candidates.includes(variableName) && <p className="mt-2 text-xs text-slate-600">Task cell and storage slot are one-based selections. The selected recording contains Channel Slot 1 and Channel Slot 2. A storage slot is a source-array slot, not a verified participant identity.</p>}</div>}</div>}
         <div><label htmlFor="sampling-rate" className="block text-sm font-medium text-slate-800">Sampling rate (Hz), if known</label><input id="sampling-rate" type="number" min="0.001" step="any" value={samplingRate} onChange={(event) => setSamplingRate(event.target.value)} className="mt-2 min-h-10 w-full rounded-lg border border-slate-300 px-3 text-sm" /></div>
-        <div><label htmlFor="mat-task-index" className="block text-sm font-medium text-slate-800">MAT task index (1–11, for Mendeley cell files)</label><input id="mat-task-index" type="number" min="1" max="11" step="1" value={taskIndex} onChange={(event) => setTaskIndex(event.target.value)} className="mt-2 min-h-10 w-full rounded-lg border border-slate-300 px-3 text-sm" /></div>
-        <div><label htmlFor="mat-storage-slot" className="block text-sm font-medium text-slate-800">MAT storage slot (one-based, for Mendeley cell files)</label><input id="mat-storage-slot" type="number" min="1" step="1" value={storageSlot} onChange={(event) => setStorageSlot(event.target.value)} className="mt-2 min-h-10 w-full rounded-lg border border-slate-300 px-3 text-sm" /></div>
+        {uploadFile?.name.toLowerCase().endsWith(".mat") && variableName && matInspection?.task_cell_candidates.includes(variableName) && <><div><label htmlFor="mat-task-index" className="block text-sm font-medium text-slate-800">MAT task index (1–11)</label><input id="mat-task-index" type="number" min="1" max="11" step="1" value={taskIndex} onChange={(event) => setTaskIndex(event.target.value)} className="mt-2 min-h-10 w-full rounded-lg border border-slate-300 px-3 text-sm" /></div><div><label htmlFor="mat-storage-slot" className="block text-sm font-medium text-slate-800">MAT storage slot (one-based)</label><input id="mat-storage-slot" type="number" min="1" step="1" value={storageSlot} onChange={(event) => setStorageSlot(event.target.value)} className="mt-2 min-h-10 w-full rounded-lg border border-slate-300 px-3 text-sm" /></div></>}
         <button className={primaryButton} disabled={busy}>{busy ? "Uploading…" : "Upload recording"}</button>
       </form>
       <div className="mt-6 overflow-hidden rounded-2xl border border-slate-200 bg-white"><div className="border-b border-slate-200 px-5 py-4"><h2 className="font-semibold">Your recordings</h2><p className="mt-1 text-xs text-slate-500">Metadata is shown only when returned by the backend.</p></div>
-        {recordingsLoading ? <p className="p-5 text-sm text-slate-500">Loading recordings…</p> : recordings.length === 0 ? <Empty message="No recordings have been uploaded to this account." /> : <ul className="divide-y divide-slate-100">{recordings.map((recording) => <li key={recording.recording_id} className="flex flex-col gap-3 p-5 lg:flex-row lg:items-center lg:justify-between"><div className="min-w-0"><p className="break-all font-medium text-slate-900">{recording.original_filename}</p><p className="mt-1 text-xs leading-5 text-slate-500">{recording.file_format?.toUpperCase() ?? "Format unavailable"} · {recording.n_channels ?? "?"} channels · {recording.n_samples ?? "?"} samples · {recording.sampling_rate_hz ? `${recording.sampling_rate_hz} Hz` : "Sampling rate unavailable"}</p><p className="text-xs text-slate-500">{recording.dimensions ? `Dimensions: ${recording.dimensions.join(" × ")}` : "Dimensions unavailable"} · {recording.import_status ?? "Status unavailable"}</p><p className="mt-1 break-all text-[11px] text-slate-400">ID: {recording.recording_id}</p></div><div className="flex flex-wrap gap-2"><button className={smallButton} onClick={() => { setSelectedRecording(recording.recording_id); onNavigate("Signal inspection"); }}>Inspect signal</button><button className={smallButton} onClick={() => { setSelectedRecording(recording.recording_id); onNavigate("Analysis"); }}>Analyze</button><button className={smallButton} disabled={busy} onClick={() => void download(recording)}>Download</button><button className={smallButton} disabled={busy} onClick={() => void deleteRecording(recording)}>Delete</button></div></li>)}</ul>}
+        {recordingsLoading ? <p className="p-5 text-sm text-slate-500">Loading recordings…</p> : recordings.length === 0 ? <Empty message="No recordings have been uploaded to this account." /> : <ul className="divide-y divide-slate-100">{recordings.map((recording) => <li key={recording.recording_id} className="flex flex-col gap-3 p-5 lg:flex-row lg:items-center lg:justify-between"><div className="min-w-0"><p className="break-all font-medium text-slate-900">{recording.original_filename}</p><p className="mt-1 text-xs leading-5 text-slate-500">{recording.file_format?.toUpperCase() ?? "Format unavailable"} · {recording.n_channels ?? "?"} channels · {recording.n_samples ?? "?"} samples · {recording.sampling_rate_hz ? `${recording.sampling_rate_hz} Hz` : "Sampling rate unavailable"}</p><p className="text-xs text-slate-500">{recording.dimensions ? `Dimensions: ${recording.dimensions.join(" × ")}` : "Dimensions unavailable"} · {recording.import_status ?? "Status unavailable"}</p>{matSelectionLabel(recording) && <p className="text-xs text-slate-500">{matSelectionLabel(recording)}</p>}<p className="mt-1 break-all text-[11px] text-slate-400">ID: {recording.recording_id}</p></div><div className="flex flex-wrap gap-2"><button className={smallButton} onClick={() => { setSelectedRecording(recording.recording_id); onNavigate("Signal inspection"); }}>Inspect signal</button><button className={smallButton} onClick={() => { setSelectedRecording(recording.recording_id); onNavigate("Analysis"); }}>Analyze</button><button className={smallButton} disabled={busy} onClick={() => void download(recording)}>Download</button><button className={smallButton} disabled={busy} onClick={() => void deleteRecording(recording)}>Delete</button></div></li>)}</ul>}
       </div>
     </section>}
 
@@ -219,6 +252,12 @@ const secondaryButton = "min-h-10 rounded-lg border border-slate-300 bg-white px
 const smallButton = "min-h-9 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60";
 
 function MetaItem({ label, value }: { label: string; value: string }) { return <div><dt className="text-xs text-slate-500">{label}</dt><dd className="mt-1 font-semibold tabular-nums text-slate-900">{value}</dd></div>; }
+function matSelectionLabel(recording: PersistentRecording) {
+  const source = recording.provenance?.source_metadata;
+  const task = source?.task_index;
+  const slot = source?.storage_slot;
+  return typeof task === "number" && typeof slot === "number" ? `MAT task ${task} · storage slot ${slot}` : null;
+}
 function ChannelWaveform({ channel, slot, timeUnit }: { channel: WaveformData["channels"][number]; slot: number; timeUnit: WaveformData["time_axis_unit"] }) {
   const data = channel.time_values.map((time, index) => ({ time, amplitude: channel.amplitude_values[index] }));
   return <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5"><div className="flex flex-wrap items-baseline justify-between gap-2"><h3 className="font-semibold text-slate-900">Channel Slot {slot}</h3><span className="text-xs text-slate-500">{channel.n_original_samples.toLocaleString()} source samples · display stride {channel.stride}</span></div><div role="img" aria-label={`Raw EEG waveform for Channel Slot ${slot}`} className="mt-3 h-72 w-full"><ResponsiveChartContainer><LineChart data={data} margin={{ top: 8, right: 18, left: 12, bottom: 24 }}><CartesianGrid stroke="#e2e8f0" vertical={false} /><XAxis dataKey="time" type="number" tick={{ fontSize: 11 }} domain={["dataMin", "dataMax"]} label={{ value: timeUnit === "seconds" ? "Time (s)" : "Sample index (sampling rate unknown)", position: "insideBottom", offset: -14 }} /><YAxis type="number" tick={{ fontSize: 11 }} width={72} label={{ value: "Amplitude (unit unknown)", angle: -90, position: "insideLeft", style: { textAnchor: "middle" } }} /><Tooltip labelFormatter={(value) => `${Number(value).toFixed(3)} ${timeUnit === "seconds" ? "s" : "samples"}`} formatter={(value) => [Number(value).toPrecision(5), "Raw amplitude"]} /><Line type="linear" dataKey="amplitude" name={`Channel Slot ${slot}`} stroke={slot === 1 ? "#2563eb" : "#d97706"} strokeWidth={1.25} dot={false} isAnimationActive={false} connectNulls={false} /></LineChart></ResponsiveChartContainer></div></section>;

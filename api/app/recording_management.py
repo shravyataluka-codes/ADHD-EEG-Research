@@ -191,7 +191,7 @@ async def load_persistent_recording(request: Request, recording_id: str, user=De
     try:
         if metadata["file_format"] == "csv":
             eeg = await run_in_threadpool(read_csv, content, metadata["original_filename"], metadata.get("sampling_rate_hz"))
-        else:
+        elif metadata.get("file_format") == "mat":
             provenance = metadata.get("provenance", {})
             source = provenance.get("source_metadata", {})
             eeg = await run_in_threadpool(
@@ -201,6 +201,14 @@ async def load_persistent_recording(request: Request, recording_id: str, user=De
                 task_index=source.get("task_index"),
                 storage_slot=source.get("storage_slot"),
             )
+        else:
+            raise HTTPException(422, "Stored recording format is unsupported.")
+    except HTTPException:
+        raise
+    except UnsupportedFormatError as exc:
+        raise HTTPException(415, str(exc)) from exc
+    except (AmbiguousStructureError, IngestionError) as exc:
+        raise HTTPException(422, str(exc)) from exc
     except Exception as exc:
         logger.exception("Persisted recording could not be reloaded")
         raise HTTPException(422, "Stored recording could not be imported.") from exc
@@ -254,6 +262,10 @@ async def get_persistent_waveform(
         waveform = await run_in_threadpool(get_waveform, eeg, channel_indices, start_s, end_s, None, None, max_points, trial_index)
     except HTTPException:
         raise
+    except UnsupportedFormatError as exc:
+        raise HTTPException(415, str(exc)) from exc
+    except (AmbiguousStructureError, IngestionError) as exc:
+        raise HTTPException(422, str(exc)) from exc
     except IndexError as exc:
         raise HTTPException(422, str(exc)) from exc
     except Exception as exc:

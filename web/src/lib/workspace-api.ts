@@ -15,6 +15,14 @@ export interface PersistentRecording {
   created_at?: string;
   validation?: { warnings?: string[]; errors?: string[] };
   channel_names?: string[] | null;
+  provenance?: { source?: string; source_metadata?: Record<string, unknown> };
+}
+
+export interface MatInspection {
+  format: string;
+  variables: Array<{ name: string; type: string; dtype?: string; shape?: number[]; is_numeric?: boolean; n_elements?: number }>;
+  numeric_candidates: string[];
+  task_cell_candidates: string[];
 }
 
 export interface PersistentAnalysis {
@@ -69,13 +77,24 @@ export async function listRecordings() {
   return readResponse<{ recordings: PersistentRecording[]; total_count: number }>("/api/v2/recordings/persistent?limit=100");
 }
 
-export async function uploadRecording(file: File, samplingRate?: number, taskIndex?: number, storageSlot?: number) {
+export async function inspectMat(file: File) {
+  const form = new FormData();
+  form.append("file", file);
+  return readResponse<MatInspection>("/api/v2/recordings/inspect-mat", { method: "POST", body: form });
+}
+
+export async function uploadRecording(file: File, samplingRate?: number, taskIndex?: number, storageSlot?: number, variableName?: string) {
   const form = new FormData();
   form.append("file", file);
   if (Number.isFinite(samplingRate)) form.append("sampling_rate_hz", String(samplingRate));
   if (Number.isInteger(taskIndex)) form.append("task_index", String(taskIndex));
   if (Number.isInteger(storageSlot)) form.append("storage_slot", String(storageSlot));
+  if (variableName) form.append("variable_name", variableName);
   return readResponse<PersistentRecording>("/api/v2/recordings/persistent/upload", { method: "POST", body: form });
+}
+
+export async function loadRecording(id: string) {
+  return readResponse<{ recording_id: string; loaded: boolean }>(`/api/v2/recordings/persistent/${encodeURIComponent(id)}/load`, { method: "POST" });
 }
 
 export async function removeRecording(id: string) {
