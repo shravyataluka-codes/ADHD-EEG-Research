@@ -119,9 +119,19 @@ def test_temporal_chart_downsampling_spans_the_complete_persisted_epoch():
 
 
 def test_pdf_uses_persisted_metadata_results_and_integrated_gradients(monkeypatch):
+    from api.app import research_report_pdf
+
     async def inline_worker(function, *args):
         return function(*args)
     monkeypatch.setattr("api.app.persistent_reports.run_in_threadpool", inline_worker)
+    original_table = research_report_pdf._table
+    tables = []
+
+    def capture_table(rows, *args, **kwargs):
+        tables.append(rows)
+        return original_table(rows, *args, **kwargs)
+
+    monkeypatch.setattr(research_report_pdf, "_table", capture_table)
     request = _request()
     user = AuthenticatedUser("firebase-1", application_user_id="u1")
     response = _drive(download_persisted_report("a1", request, user))
@@ -131,6 +141,10 @@ def test_pdf_uses_persisted_metadata_results_and_integrated_gradients(monkeypatc
     assert b"final_fusion_checkpoint.pt" in response.body
     assert b"Zero normalized inputs" in response.body
     assert b"ADHD" in response.body
+    recording_rows = next(rows for rows in tables if any(row[0] == "Channel mapping source" for row in rows))
+    mapping_text = dict(recording_rows)["Channel mapping source"]
+    assert "Documentation-derived from Mendeley Cell 1 (Cz, F4)" in mapping_text
+    assert "this mapping is not independently verified from the array" in mapping_text
 
 
 def test_pdf_generation_keeps_available_report_when_explanation_is_missing(monkeypatch):

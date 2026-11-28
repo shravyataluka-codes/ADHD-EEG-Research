@@ -3,8 +3,6 @@
 from pathlib import Path
 from types import SimpleNamespace
 
-from starlette.routing import Match
-
 from api.app.domain.auth import AuthenticatedUser
 from api.app.main import create_app
 from api.app.recording_management import delete_persistent_recording, get_persistent_waveform, list_persistent_recordings
@@ -55,8 +53,18 @@ def test_static_persistent_paths_win_before_legacy_dynamic_routes():
     )
     for path, method, expected_endpoint in cases:
         scope = {"type": "http", "path": path, "method": method, "root_path": "", "headers": []}
-        matching = [route for route in app.router.routes if route.matches(scope)[0] is Match.FULL]
-        assert matching[0].endpoint.__name__ == expected_endpoint
+        # FastAPI 0.163 keeps included routers as lazy _IncludedRouter
+        # wrappers. Inspect their effective routes in dispatch order rather
+        # than assuming app.router.routes is a flat list of APIRoute objects.
+        matching = [
+            route_context
+            for route in app.router.routes
+            if hasattr(route, "effective_route_contexts")
+            for route_context in route.effective_route_contexts()
+            if route_context.path_regex.match(path)
+            and method in route_context.methods
+        ]
+        assert matching[0].original_route.endpoint.__name__ == expected_endpoint
 
 
 def test_authenticated_persistent_empty_lists_return_empty_payloads():

@@ -6,13 +6,19 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
+from pydantic import TypeAdapter, ValidationError
 
 from api.app.auth_routes import get_authenticated_user
 from api.app.domain.entities import Analysis, Explanation
 from api.app.ingestion.csv_reader import read_csv
 from api.app.ingestion.mat_reader import AmbiguousStructureError, IngestionError, UnsupportedFormatError, read_mat
 from api.app.infrastructure.storage.interfaces import StorageError
-from api.app.model_adapter.schemas import AnalysisRequest, AnalysisResponse, AnalysisListResponse
+from api.app.model_adapter.schemas import (
+    AnalysisRequest,
+    AnalysisResponse,
+    IncompletePersistentAnalysisResponse,
+    PersistentAnalysisListResponse,
+)
 from api.app.model_adapter.service import AnalysisError, AnalysisService
 
 logger = logging.getLogger(__name__)
@@ -70,8 +76,67 @@ async def _load_recording(state, recording_id, owner_id):
     return eeg
 
 
-def _response(entity):
-    return AnalysisResponse.model_validate(entity.result)
+_HISTORY_FIELDS = (
+    "predicted_class",
+    "adhd_probability",
+    "control_probability",
+    "threshold",
+    "model_metadata",
+    "processing_metadata",
+    "scientific_limitations",
+    "explanation",
+    "trials",
+)
+
+
+def _response(entity, result_override=None):
+    """Return the current response when possible, otherwise an explicit partial history entry.
+
+    Mongo's outer analysis document is authoritative for identity and lifecycle fields.
+    Values that are absent or invalid in a historical result are never inferred.
+    """
+    stored_result = entity.result if result_override is None else result_override
+    stored_result = stored_result if isinstance(stored_result, dict) else {}
+    payload = dict(stored_result)
+    identity_conflicts = []
+    for field, outer_value in (
+        ("analysis_id", entity.id),
+        ("recording_id", entity.recording_id),
+        ("status", entity.status),
+        ("created_at", entity.created_at),
+    ):
+        if field in payload and payload[field] not in (None, outer_value):
+            identity_conflicts.append(field)
+        payload[field] = outer_value
+
+    try:
+        return AnalysisResponse.model_validate(payload)
+    except ValidationError:
+        pass
+
+    values = {
+        "analysis_id": entity.id,
+        "recording_id": entity.recording_id,
+        "status": entity.status,
+        "created_at": entity.created_at,
+    }
+    missing_fields = []
+    unsupported_fields = identity_conflicts
+    for field in _HISTORY_FIELDS:
+        if field not in stored_result:
+            missing_fields.append(field)
+            continue
+        try:
+            values[field] = TypeAdapter(AnalysisResponse.model_fields[field].annotation).validate_python(
+                stored_result[field]
+            )
+        except ValidationError:
+            unsupported_fields.append(field)
+
+    values["missing_fields"] = missing_fields
+    values["unsupported_fields"] = sorted(set(unsupported_fields))
+    values["recorded_error"] = entity.error if isinstance(entity.error, dict) else None
+    return IncompletePersistentAnalysisResponse(**values)
 
 
 @router.post("/recordings/{recording_id}", response_model=AnalysisResponse, status_code=201)
@@ -141,7 +206,7 @@ async def analyze_persistent_recording(recording_id: str, body: AnalysisRequest,
     return result
 
 
-@router.get("", response_model=AnalysisListResponse)
+@router.get("", response_model=PersistentAnalysisListResponse)
 async def list_persistent_analyses(
     request: Request,
     user=Depends(get_authenticated_user),
@@ -158,7 +223,7 @@ async def list_persistent_analyses(
         logger.exception("Analysis listing failed")
         raise HTTPException(503, "Analysis storage is unavailable.") from exc
     responses = [_response(row) for row in rows]
-    return AnalysisListResponse(analyses=responses, total_count=len(responses))
+    return PersistentAnalysisListResponse(analyses=responses, total_count=len(responses))
 
 
 @router.get("/{analysis_id}/explanation")
@@ -177,7 +242,7 @@ async def get_persistent_explanation(analysis_id: str, request: Request, user=De
     return rows[0].content
 
 
-@router.get("/{analysis_id}", response_model=AnalysisResponse)
+@router.get("/{analysis_id}", response_model=AnalysisResponse | IncompletePersistentAnalysisResponse)
 async def get_persistent_analysis(analysis_id: str, request: Request, user=Depends(get_authenticated_user)):
     state = _deps(request, user)
     try:
@@ -198,4 +263,4 @@ async def get_persistent_analysis(analysis_id: str, request: Request, user=Depen
             result = dict(result)
             result["explanation"] = dict(result["explanation"])
             result["explanation"]["trials"] = rows[0].content.get("trials", [])
-    return AnalysisResponse.model_validate(result)
+    return _response(analysis, result)

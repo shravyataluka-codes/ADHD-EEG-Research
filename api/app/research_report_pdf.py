@@ -193,7 +193,10 @@ def _channel_mapping(recording):
     filename = metadata.get("original_filename", "")
     if (str(filename).lower().endswith(".mat") and source.get("task_index") == 1
             and metadata.get("n_channels") == 2 and _source_group(filename).startswith(("ADHD", "Control"))):
-        return "Mendeley Cell 1 documentation (Cz, F4)"
+        return (
+            "Documentation-derived from Mendeley Cell 1 (Cz, F4); "
+            "MATLAB array slots are unnamed, so this mapping is not independently verified from the array"
+        )
     return "Not recorded or not verified"
 
 

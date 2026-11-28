@@ -32,13 +32,17 @@ export interface PersistentAnalysis {
   predicted_class: string | null;
   adhd_probability: number | null;
   control_probability: number | null;
-  threshold: number;
+  threshold: number | null;
   created_at: string;
-  model_metadata: Record<string, unknown>;
-  processing_metadata: Record<string, unknown>;
-  scientific_limitations: string[];
-  explanation: { status: "available" | "unavailable"; method?: string | null; target?: string | null; integration_steps?: number | null; trials?: Record<string, unknown>[]; failure_reason?: string | null };
-  trials: Record<string, unknown>[];
+  model_metadata: Record<string, unknown> | null;
+  processing_metadata: Record<string, unknown> | null;
+  scientific_limitations: string[] | null;
+  explanation: { status: "available" | "unavailable"; method?: string | null; target?: string | null; integration_steps?: number | null; trials?: Record<string, unknown>[]; failure_reason?: string | null } | null;
+  trials: Record<string, unknown>[] | null;
+  history_compatibility?: "incomplete";
+  missing_fields?: string[];
+  unsupported_fields?: string[];
+  recorded_error?: Record<string, unknown> | null;
 }
 
 export interface WaveformData {

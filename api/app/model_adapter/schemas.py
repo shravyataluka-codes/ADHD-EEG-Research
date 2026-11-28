@@ -50,6 +50,37 @@ class AnalysisListResponse(AdapterModel):
     total_count: int
 
 
+class IncompletePersistentAnalysisResponse(AdapterModel):
+    """Explicit history representation for persisted records predating the full result schema.
+
+    This is deliberately separate from AnalysisResponse so legacy omissions do not
+    weaken the current analysis contract. Null means the field was not persisted.
+    """
+
+    analysis_id: str
+    recording_id: str
+    status: str
+    created_at: datetime
+    history_compatibility: Literal["incomplete"] = "incomplete"
+    missing_fields: list[str] = Field(default_factory=list)
+    unsupported_fields: list[str] = Field(default_factory=list)
+    predicted_class: str | None = None
+    adhd_probability: float | None = None
+    control_probability: float | None = None
+    threshold: float | None = None
+    model_metadata: dict[str, Any] | None = None
+    processing_metadata: dict[str, Any] | None = None
+    scientific_limitations: list[str] | None = None
+    explanation: ExplanationResponse | None = None
+    trials: list[dict[str, Any]] | None = None
+    recorded_error: dict[str, Any] | None = None
+
+
+class PersistentAnalysisListResponse(AdapterModel):
+    analyses: list[AnalysisResponse | IncompletePersistentAnalysisResponse]
+    total_count: int
+
+
 class ModelStatusResponse(AdapterModel):
     available: bool
     artifact_type: str
