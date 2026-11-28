@@ -39,7 +39,7 @@ export default function LoginPage() {
         <div className="my-12 max-w-xl lg:my-0">
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-teal-200">Research workspace</p>
           <h1 className="mt-5 text-4xl font-semibold leading-tight tracking-tight sm:text-5xl">Explore signals.<br />Understand model outputs.</h1>
-          <p className="mt-6 max-w-lg text-base leading-7 text-blue-100">An EEG-based research platform for signal exploration, machine-learning analysis, and model explainability.</p>
+          <p className="mt-6 max-w-lg text-base leading-7 text-blue-100">An EEG research workspace for signal inspection and model analysis.</p>
           <div className="mt-10 hidden items-center gap-3 text-sm text-blue-100 sm:flex" aria-label="Research workflow">
             <span>EEG upload</span><span aria-hidden="true">→</span><span>Signal inspection</span><span aria-hidden="true">→</span><span>Research analysis</span>
           </div>

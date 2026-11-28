@@ -27,7 +27,7 @@ function errorMessageFromPayload(payload: unknown, status: number): string {
   }
 
   if (status === 413) {
-    return "The recording is too large to analyze. Choose a smaller CSV file.";
+    return "The recording file is too large to analyze. Choose a smaller file.";
   }
   if (status === 429) {
     return "The analysis service is busy. Please wait a moment and try again.";

@@ -62,13 +62,36 @@ afterEach(() => {
 });
 
 describe("PersistentWorkspace signal inspection", () => {
+  it("inspects and uploads a MATLAB recording through the persistent workflow", async () => {
+    api.listRecordings.mockResolvedValue({ recordings: [], total_count: 0 });
+    api.listAnalyses.mockResolvedValue({ analyses: [], total_count: 0 });
+    api.inspectMat.mockResolvedValue({
+      format: "mat_v5",
+      variables: [{ name: "FC", type: "numeric", shape: [7680, 2] }],
+      numeric_candidates: ["FC"],
+      task_cell_candidates: [],
+    });
+    api.uploadRecording.mockResolvedValue({ recording_id: "new-mat-recording", validation: { warnings: [] } });
+    const file = new File(["matlab data"], "FC.mat", { type: "application/octet-stream" });
+
+    render(<PersistentWorkspace tab="Recordings" onNavigate={() => undefined} />);
+    await userEvent.upload(screen.getByLabelText("MATLAB EEG file (.mat)"), file);
+    await userEvent.click(screen.getByRole("button", { name: "Inspect MAT structure" }));
+    await screen.findByLabelText("MAT variable");
+    await userEvent.click(screen.getByRole("button", { name: "Upload recording" }));
+
+    expect(api.inspectMat).toHaveBeenCalledWith(file);
+    expect(api.uploadRecording).toHaveBeenCalledWith(file, undefined, undefined, undefined, "FC");
+    expect(await screen.findByRole("status")).toHaveTextContent("Upload confirmed");
+  });
+
   it("loads the stored waveform and renders both documented channel names and source metadata", async () => {
     api.listRecordings.mockResolvedValue({ recordings: [recording], total_count: 1 });
     api.listAnalyses.mockResolvedValue({ analyses: [], total_count: 0 });
     api.loadRecording.mockResolvedValue({ recording_id: recording.recording_id, loaded: true });
     api.getWaveform.mockResolvedValue(waveform);
 
-    render(<PersistentWorkspace tab="Signal inspection" onNavigate={() => undefined} researchView={false} />);
+    render(<PersistentWorkspace tab="Signal inspection" onNavigate={() => undefined} />);
     await screen.findByRole("option", { name: "FC.mat" });
     await userEvent.click(screen.getByRole("button", { name: "Load signal" }));
 
@@ -103,7 +126,7 @@ describe("PersistentWorkspace model analysis", () => {
       trials: [{ summary: { valid_epoch_count: 7, predicted_epoch_counts: { Control: 1, ADHD: 6 }, majority_vote_class: "ADHD", mean_probabilities: { Control: 0.2933177053928375, ADHD: 0.7066822648048401 } } }],
     });
 
-    render(<PersistentWorkspace tab="Analysis" onNavigate={() => undefined} researchView={false} />);
+    render(<PersistentWorkspace tab="Analysis" onNavigate={() => undefined} />);
     await screen.findByRole("option", { name: "FADHD.mat" });
     await userEvent.click(screen.getByRole("button", { name: "Start analysis" }));
 
@@ -114,6 +137,50 @@ describe("PersistentWorkspace model analysis", () => {
     expect(screen.getByText("final_fusion_checkpoint.pt")).toBeInTheDocument();
     expect(screen.getByText(/ADHD model score: 0\.7067/)).toBeInTheDocument();
     expect(screen.getByText(/6 ADHD \/ 1 Control epoch labels/)).toBeInTheDocument();
+  });
+
+  it("aggregates epoch votes across trials and labels them as analysis-wide", async () => {
+    api.listRecordings.mockResolvedValue({ recordings: [recording], total_count: 1 });
+    api.listAnalyses.mockResolvedValue({ analyses: [], total_count: 0 });
+    api.analyzePersistentRecording.mockResolvedValue({
+      analysis_id: "multi-trial-analysis", recording_id: recording.recording_id,
+      status: "ok", predicted_class: "ADHD", adhd_probability: 0.6,
+      control_probability: 0.4, threshold: 0.5, created_at: "2026-11-27T00:00:00Z",
+      model_metadata: {}, processing_metadata: {}, scientific_limitations: [],
+      explanation: { status: "available" },
+      trials: [
+        { summary: { predicted_epoch_counts: { ADHD: 6, Control: 1 } } },
+        { summary: { predicted_epoch_counts: { ADHD: 2, Control: 5 } } },
+      ],
+    });
+
+    render(<PersistentWorkspace tab="Analysis" onNavigate={() => undefined} />);
+    await screen.findByRole("option", { name: "FC.mat" });
+    await userEvent.click(screen.getByRole("button", { name: "Start analysis" }));
+
+    expect(await screen.findByText(/Analysis-wide epoch vote/, { selector: "p" })).toHaveTextContent("ADHD · 8 ADHD / 6 Control epoch labels");
+    expect(screen.queryByText(/6 ADHD \/ 1 Control epoch labels/)).not.toBeInTheDocument();
+  });
+
+  it("shows missing vote counts and scores as unavailable instead of zero", async () => {
+    api.listRecordings.mockResolvedValue({ recordings: [recording], total_count: 1 });
+    api.listAnalyses.mockResolvedValue({ analyses: [], total_count: 0 });
+    api.analyzePersistentRecording.mockResolvedValue({
+      analysis_id: "missing-counts-analysis", recording_id: recording.recording_id,
+      status: "legacy", predicted_class: null, adhd_probability: null,
+      control_probability: null, threshold: null, created_at: "2026-11-27T00:00:00Z",
+      model_metadata: null, processing_metadata: null, scientific_limitations: null,
+      explanation: null, history_compatibility: "incomplete", missing_fields: ["predicted_epoch_counts"],
+      trials: [{ summary: {} }],
+    });
+
+    render(<PersistentWorkspace tab="Analysis" onNavigate={() => undefined} />);
+    await screen.findByRole("option", { name: "FC.mat" });
+    await userEvent.click(screen.getByRole("button", { name: "Start analysis" }));
+
+    expect(await screen.findByText(/Trial epoch vote/, { selector: "p" })).toHaveTextContent("Unavailable");
+    expect(screen.getByText(/Missing fields: predicted_epoch_counts/)).toBeInTheDocument();
+    expect(screen.getByText(/Recording-level model scores were not persisted/)).toBeInTheDocument();
   });
 });
 
@@ -137,7 +204,7 @@ describe("PersistentWorkspace research reports", () => {
     URL.createObjectURL = vi.fn(() => "blob:report");
     URL.revokeObjectURL = vi.fn();
 
-    render(<PersistentWorkspace tab="Reports" onNavigate={() => undefined} researchView={false} />);
+    render(<PersistentWorkspace tab="Reports" onNavigate={() => undefined} />);
     const select = await screen.findByRole("combobox", { name: "Saved analysis" });
     expect(select.querySelectorAll("option")).toHaveLength(2);
     expect(await screen.findByText("Persisted explanation: available")).toBeInTheDocument();

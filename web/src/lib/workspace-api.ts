@@ -125,10 +125,6 @@ export async function getAnalysis(id: string) {
   return readResponse<PersistentAnalysis>(`/api/v2/analyses/persistent/${encodeURIComponent(id)}`);
 }
 
-export async function getExplanation(id: string) {
-  return readResponse<Record<string, unknown>>(`/api/v2/analyses/persistent/${encodeURIComponent(id)}/explanation`);
-}
-
 export async function getReportAvailability(id: string) {
   return readResponse<{ analysis_id: string; recording_available: boolean; explanation_available: boolean; prediction_available: boolean }>(
     `/api/v2/analyses/persistent/${encodeURIComponent(id)}/report/availability`,
